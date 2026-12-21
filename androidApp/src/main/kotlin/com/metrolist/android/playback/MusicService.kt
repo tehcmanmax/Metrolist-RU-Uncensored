@@ -3703,9 +3703,9 @@ class MusicService :
                                 !audioCacheManager.isDownloaded(currentSong.id) &&
                                 uncensoredToggleGeneration.get() == generation &&
                                 Settings.shared.uncensoredRussianSongs == enabled
-                        if (reloadCurrent) {
+                        if (reloadCurrent && PlaybackNetworkStateStore.current.connected) {
                             audioCacheManager.prepareCurrentSongForUncensoredReload(currentSong.id)
-                            if (PlaybackNetworkStateStore.current.connected) {
+                            run {
                                 val freshResource =
                                     try {
                                         streamResolver.resolveRemote(

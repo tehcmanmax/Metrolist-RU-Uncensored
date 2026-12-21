@@ -110,8 +110,8 @@ class DefaultStreamResolver(
         private const val PREFERRED_CLIENT_TIMEOUT_MS = 20_000L
         private val CUTOFF_PROFILES = setOf("VISIONOS_0_1__nopo", "VISIONOS_SABR__nopo")
         private const val TOKENLESS_AUDIO_TIMEOUT_MS = 8_000L
-        private const val UNCENSORED_LOOKUP_TIMEOUT_MS = 10_000L
-        private const val UNCENSORED_EXTRACTION_TIMEOUT_MS = 20_000L
+        private const val UNCENSORED_LOOKUP_TIMEOUT_MS = 5_000L
+        private const val UNCENSORED_EXTRACTION_TIMEOUT_MS = 10_000L
     }
 
     private data class CacheKey(
@@ -738,7 +738,7 @@ class DefaultStreamResolver(
         uncensoredVersion: SongItem?,
     ): PlaybackResource {
         val startTime = Clock.System.now().toEpochMilliseconds()
-        val failureKey = FailureKey(videoId, sessionFingerprint, networkState().cacheScope())
+        val failureKey = FailureKey(uncensoredVersion?.id ?: videoId, sessionFingerprint, networkState().cacheScope())
         val excludedClients =
             stateMutex.withLock {
                 val active = failedProfiles[failureKey].orEmpty().filterValues { it > startTime }
