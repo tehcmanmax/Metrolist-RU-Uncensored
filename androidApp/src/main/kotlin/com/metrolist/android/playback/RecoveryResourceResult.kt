@@ -91,11 +91,18 @@ internal suspend fun recoverPlaybackResource(
         } else {
             hints
         }
+    val fallBackToCanonicalTrack = currentResource?.isUncensoredAudio == true
     return try {
         val resource =
             withContext(Dispatchers.IO) {
                 if (localSong) {
-                    streamResolver.refresh(videoId, retryHints, playbackAudioQuality(), sourceSong = sourceSong)
+                    streamResolver.refresh(
+                        videoId,
+                        retryHints,
+                        playbackAudioQuality(),
+                        sourceSong = sourceSong,
+                        keepCanonicalMedia = fallBackToCanonicalTrack,
+                    )
                 } else {
                     streamResolver.resolveRemote(
                         videoId,
@@ -104,6 +111,7 @@ internal suspend fun recoverPlaybackResource(
                         sourceSong = sourceSong,
                         refresh = true,
                         excludedProfiles = excluded,
+                        keepCanonicalMedia = fallBackToCanonicalTrack,
                     )
                 }
             }

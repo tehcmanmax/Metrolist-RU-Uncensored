@@ -1,0 +1,160 @@
+package com.metrolist.android.playback
+
+import com.metrolist.innertubex.extraction.AudioQuality
+import com.metrolist.innertubex.extraction.ContentHints
+import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.playback.PlaybackRecoveryAction
+import com.metrolist.shared.playback.PlaybackRecoveryBudget
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.youtube.playback.PlaybackResource
+import com.metrolist.shared.youtube.playback.StreamResolver
+import com.russhwolf.settings.MapSettings
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.time.Instant
+
+class UncensoredPlaybackRecoveryTest {
+    private class RecordingStreamResolver : StreamResolver {
+        var lastKeepCanonicalMedia: Boolean? = null
+
+        private fun resourceFor(videoId: String, keepCanonicalMedia: Boolean): PlaybackResource =
+            PlaybackResource(
+                videoId = videoId,
+                url = "https://audio.example/$videoId.m4a",
+                headers = emptyMap(),
+                loudnessDb = null,
+                expiresAt = null,
+                contentLengthBytes = 1024L,
+                mimeType = "audio/mp4",
+                clientName = "TEST",
+                profileId = "TEST",
+                isUncensoredAudio = !keepCanonicalMedia,
+            )
+
+        override suspend fun resolve(
+            videoId: String,
+            hints: ContentHints,
+            audioQuality: AudioQuality,
+            sourceSong: SongItem?,
+            keepCanonicalMedia: Boolean,
+        ): PlaybackResource {
+            lastKeepCanonicalMedia = keepCanonicalMedia
+            return resourceFor(videoId, keepCanonicalMedia)
+        }
+
+        override suspend fun refresh(
+            videoId: String,
+            hints: ContentHints,
+            audioQuality: AudioQuality,
+            sourceSong: SongItem?,
+            keepCanonicalMedia: Boolean,
+        ): PlaybackResource {
+            lastKeepCanonicalMedia = keepCanonicalMedia
+            return resourceFor(videoId, keepCanonicalMedia)
+        }
+
+        override suspend fun resolveRemote(
+            videoId: String,
+            hints: ContentHints,
+            audioQuality: AudioQuality,
+            sourceSong: SongItem?,
+            refresh: Boolean,
+            excludedProfiles: Set<String>,
+            keepCanonicalMedia: Boolean,
+        ): PlaybackResource {
+            lastKeepCanonicalMedia = keepCanonicalMedia
+            return resourceFor(videoId, keepCanonicalMedia)
+        }
+    }
+
+    @Test
+    fun uncensoredPlaybackErrorFallsBackToCanonicalAlbumTrack() =
+        runBlocking {
+            val previousSettings = runCatching { Settings.shared }.getOrNull()
+            Settings.replaceSharedForTest(Settings(MapSettings()))
+            try {
+                val resolver = RecordingStreamResolver()
+                val uncensoredResource =
+                    PlaybackResource(
+                        videoId = "album_track_1",
+                        url = "https://audio.example/mv_1.m4a",
+                        headers = emptyMap(),
+                        loudnessDb = null,
+                        expiresAt = null,
+                        contentLengthBytes = 1024L,
+                        mimeType = "audio/mp4",
+                        clientName = "TEST",
+                        profileId = "TEST",
+                        musicVideoId = "mv_1",
+                        isUncensoredAudio = true,
+                    )
+                val song = SongItem(id = "album_track_1", title = "Монетка", artists = emptyList(), thumbnail = "", album = null, isExplicit = true)
+
+                val result =
+                    recoverPlaybackResource(
+                        streamResolver = resolver,
+                        retryNetworkResource = false,
+                        now = Instant.fromEpochMilliseconds(1_000L),
+                        action = PlaybackRecoveryAction.RETRY_CLIENT,
+                        currentResource = uncensoredResource,
+                        videoId = song.id,
+                        hints = ContentHints(),
+                        sourceSong = song,
+                        budget = PlaybackRecoveryBudget(requestsRemaining = 3, attemptsRemaining = 3, deadlineAtMs = 60_000L),
+                    )
+
+                assertNotNull(result.resource)
+                assertEquals(true, resolver.lastKeepCanonicalMedia)
+                assertFalse(result.resource!!.isUncensoredAudio)
+            } finally {
+                previousSettings?.let(Settings::replaceSharedForTest)
+            }
+        }
+
+    @Test
+    fun regularPlaybackErrorKeepsDefaultCanonicalPreference() =
+        runBlocking {
+            val previousSettings = runCatching { Settings.shared }.getOrNull()
+            Settings.replaceSharedForTest(Settings(MapSettings()))
+            try {
+                val resolver = RecordingStreamResolver()
+                val regularResource =
+                    PlaybackResource(
+                        videoId = "album_track_2",
+                        url = "https://audio.example/album_track_2.m4a",
+                        headers = emptyMap(),
+                        loudnessDb = null,
+                        expiresAt = null,
+                        contentLengthBytes = 1024L,
+                        mimeType = "audio/mp4",
+                        clientName = "TEST",
+                        profileId = "TEST",
+                        isUncensoredAudio = false,
+                    )
+                val song = SongItem(id = "album_track_2", title = "Track", artists = emptyList(), thumbnail = "", album = null, isExplicit = false)
+
+                val result =
+                    recoverPlaybackResource(
+                        streamResolver = resolver,
+                        retryNetworkResource = false,
+                        now = Instant.fromEpochMilliseconds(1_000L),
+                        action = PlaybackRecoveryAction.RETRY_CLIENT,
+                        currentResource = regularResource,
+                        videoId = song.id,
+                        hints = ContentHints(),
+                        sourceSong = song,
+                        budget = PlaybackRecoveryBudget(requestsRemaining = 3, attemptsRemaining = 3, deadlineAtMs = 60_000L),
+                    )
+
+                assertNotNull(result.resource)
+                assertEquals(false, resolver.lastKeepCanonicalMedia)
+                assertTrue(result.resource!!.isUncensoredAudio)
+            } finally {
+                previousSettings?.let(Settings::replaceSharedForTest)
+            }
+        }
+}
