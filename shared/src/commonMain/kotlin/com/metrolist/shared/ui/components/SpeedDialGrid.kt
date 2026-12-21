@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -54,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -78,6 +81,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -92,7 +96,6 @@ import androidx.graphics.shapes.RoundedPolygon
 import androidx.graphics.shapes.rectangle
 import com.metrolist.shared.constants.GridThumbnailHeight
 import com.metrolist.shared.constants.GridTileSpacing
-import com.metrolist.shared.constants.ThumbnailCornerRadius
 import com.metrolist.shared.constants.speedDialLayout
 import com.metrolist.shared.constants.thumbnailHeight
 import com.metrolist.shared.generated.resources.Res
@@ -102,7 +105,6 @@ import com.metrolist.shared.generated.resources.view_artist
 import com.metrolist.shared.generated.resources.view_podcast
 import com.metrolist.shared.model.AlbumItem
 import com.metrolist.shared.model.ArtistItem
-import com.metrolist.shared.model.EpisodeItem
 import com.metrolist.shared.model.PlaylistItem
 import com.metrolist.shared.model.PodcastItem
 import com.metrolist.shared.model.SongItem
@@ -121,13 +123,19 @@ import com.metrolist.shared.ui.menu.onSecondaryClick
 import com.metrolist.shared.ui.navigation.LocalRootContentActive
 import com.metrolist.shared.ui.navigation.navigationPopupSource
 import com.metrolist.shared.ui.playback.LocalPlaybackController
-import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.utils.artistArtworkShape
 import com.metrolist.shared.ui.utils.carouselScroll
 import com.metrolist.shared.utils.isDesktop
 import com.metrolist.shared.viewmodels.shouldShowSpeedDialSurprise
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.floor
+
+private const val RECENT_ROLL_LIMIT = 3
+
+private fun List<YTItem>.pickForRoll(recentKeys: List<String>): YTItem? {
+    val fresh = filterNot { canonicalHomeItemId(it) in recentKeys }
+    return fresh.randomOrNull() ?: minByOrNull { recentKeys.indexOf(canonicalHomeItemId(it)) }
+}
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -171,6 +179,7 @@ fun SpeedDialGrid(
     val rollProgress = remember { Animatable(0f) }
     val resultHighlight = remember { Animatable(0f) }
     var pendingRoll by remember { mutableStateOf<SpeedDialRollSelection?>(null) }
+    var recentRollKeys by rememberSaveable { mutableStateOf(emptyList<String>()) }
     var highlightedItemKey by remember { mutableStateOf<String?>(null) }
     var diceFace by remember { mutableStateOf(5) }
     val playbackController = LocalPlaybackController.current
@@ -199,6 +208,7 @@ fun SpeedDialGrid(
                         .filterNot { it.isUnavailable }
                         .randomOrNull()
                 }
+            recentRollKeys = ((recentRollKeys - request.itemKey) + request.itemKey).takeLast(RECENT_ROLL_LIMIT)
             if (seed != null) playbackController.startRadio(seed) else currentOnItemClick(currentItem)
         } finally {
             pendingRoll = null
@@ -233,7 +243,7 @@ fun SpeedDialGrid(
                 motion = motion,
                 onRoll = {
                     if (currentRootActive && pendingRoll == null) {
-                        enabledItems.randomOrNull()?.let { item ->
+                        enabledItems.pickForRoll(recentRollKeys)?.let { item ->
                             haptics.perform(HapticEvent.DICE_ROLL)
                             pendingRoll = SpeedDialRollSelection(item)
                         }
@@ -266,32 +276,63 @@ fun SpeedDialGrid(
 
     if (isLandscape) {
         val rows = 3
-        val surpriseIndex = if (surpriseAtEndOfFirstPage) items.size.coerceAtMost(8) else 0
         val landscapeItemSize = landscapeMaxItemSize * (gridItemSize.thumbnailHeight / GridThumbnailHeight)
         val flingBehavior = if (isDesktop) ScrollableDefaults.flingBehavior() else rememberSnapFlingBehavior(gridState, SnapPosition.Start)
         val gridHeight = landscapeItemSize * rows + itemGap * (rows - 1)
 
-        LazyHorizontalGrid(
-            rows = GridCells.Fixed(rows),
-            state = gridState,
-            flingBehavior = flingBehavior,
-            modifier =
-                modifier
-                    .fillMaxWidth()
-                    .height(gridHeight)
-                    .clipToBounds()
-                    .focusGroup()
-                    .carouselScroll(gridState, flingBehavior),
-            contentPadding = contentPadding,
-            horizontalArrangement = Arrangement.spacedBy(itemGap),
-            verticalArrangement = Arrangement.spacedBy(itemGap),
-        ) {
-            items(
-                count = contentCount,
-                key = { index -> contentKey(index, surpriseIndex) },
-                contentType = { index -> if (showSurprise && index == surpriseIndex) "surprise" else "artwork" },
-            ) { index ->
-                Cell(index, surpriseIndex, Modifier.size(landscapeItemSize))
+        @Composable
+        fun LandscapeGrid(width: Dp) {
+            val pageColumns = floor((width + itemGap) / (landscapeItemSize + itemGap)).toInt().coerceAtLeast(1)
+            val pageSize = pageColumns * rows
+            val surpriseIndex = if (surpriseAtEndOfFirstPage) items.size.coerceAtMost(pageSize - 1) else 0
+            val slots = remember(contentCount, pageColumns) { SpeedDialRowMajorSlots(contentCount, rows, pageColumns) }
+
+            LazyHorizontalGrid(
+                rows = GridCells.Fixed(rows),
+                state = gridState,
+                flingBehavior = flingBehavior,
+                modifier =
+                    modifier
+                        .fillMaxWidth()
+                        .height(gridHeight)
+                        .clipToBounds()
+                        .focusGroup()
+                        .carouselScroll(gridState, flingBehavior),
+                contentPadding = contentPadding,
+                horizontalArrangement = Arrangement.spacedBy(itemGap),
+                verticalArrangement = Arrangement.spacedBy(itemGap),
+            ) {
+                items(
+                    count = slots.count,
+                    key = { slot -> slots.contentIndex(slot)?.let { contentKey(it, surpriseIndex) } ?: "speed_dial_empty_$slot" },
+                    contentType = { slot ->
+                        val index = slots.contentIndex(slot)
+                        when {
+                            index == null -> "empty"
+                            showSurprise && index == surpriseIndex -> "surprise"
+                            else -> "artwork"
+                        }
+                    },
+                ) { slot ->
+                    val index = slots.contentIndex(slot)
+                    if (index != null) {
+                        Cell(index, surpriseIndex, Modifier.size(landscapeItemSize))
+                    } else {
+                        Spacer(Modifier.size(landscapeItemSize))
+                    }
+                }
+            }
+        }
+
+        if (availableWidth != null) {
+            LandscapeGrid(availableWidth)
+        } else {
+            BoxWithConstraints {
+                val layoutDirection = LocalLayoutDirection.current
+                LandscapeGrid(
+                    maxWidth - contentPadding.calculateStartPadding(layoutDirection) -
+                        contentPadding.calculateEndPadding(layoutDirection),
+                )
             }
         }
     } else {
@@ -331,7 +372,7 @@ fun SpeedDialGrid(
                                 horizontalArrangement = Arrangement.spacedBy(itemGap),
                             ) {
                                 for (col in 0 until layout.columns) {
-                                    val contentIndex = page * itemsPerPage + col * layout.rows + row
+                                    val contentIndex = page * itemsPerPage + row * layout.columns + col
                                     if (contentIndex < contentCount) {
                                         key(contentKey(contentIndex, surpriseIndex)) {
                                             Cell(contentIndex, surpriseIndex, Modifier.weight(1f).fillMaxHeight())
@@ -359,6 +400,30 @@ fun SpeedDialGrid(
                 PortraitPager(maxWidth, Modifier)
             }
         }
+    }
+}
+
+/**
+ * Lays Speed Dial out row by row in pages [pageColumns] wide, on top of a lazy horizontal grid that places its
+ * slots column by column. The last page shrinks to the columns it needs, and slots past the content stay empty.
+ */
+private class SpeedDialRowMajorSlots(
+    private val contentCount: Int,
+    private val rows: Int,
+    private val pageColumns: Int,
+) {
+    private val pageSize = rows * pageColumns
+    private val fullPages = contentCount / pageSize
+    private val lastPageColumns = (contentCount % pageSize + rows - 1) / rows
+
+    val count = (fullPages * pageColumns + lastPageColumns) * rows
+
+    fun contentIndex(slot: Int): Int? {
+        val column = slot / rows
+        val page = column / pageColumns
+        val columns = if (page < fullPages) pageColumns else lastPageColumns
+        val index = page * pageSize + slot % rows * columns + column % pageColumns
+        return index.takeIf { it < contentCount }
     }
 }
 
@@ -406,11 +471,11 @@ fun SpeedDialGridItem(
     enabled: Boolean = true,
     rollHighlight: Float = 0f,
 ) {
-    if (item.isHiddenByAiLabel()) return
+    if (item.isAiLabeled()) return
     val displayItem = if (item is PlaylistItem) localizedBuiltinPlaylist(item) else item
     val multilineSongTitle = item is SongItem && !item.isPodcast && Settings.shared.multilineSongTitles
     var captionHeightPx by remember { mutableIntStateOf(0) }
-    val shape = RoundedCornerShape(uiEnhanced(ThumbnailCornerRadius, 12.dp))
+    val shape = RoundedCornerShape(12.dp)
     val artworkShape =
         when (item) {
             is ArtistItem -> artistArtworkShape(item.id)
@@ -477,14 +542,6 @@ fun SpeedDialGridItem(
                         onDrawBehind { drawRect(scrim) }
                     },
         )
-
-        if (!Settings.shared.uiEnhancements && (item is SongItem || item is EpisodeItem)) {
-            SongThumbnailPlayOverlay(
-                isActive = isCurrent,
-                isPlaying = isPlaying,
-                shape = artworkShape,
-            )
-        }
 
         Row(
             modifier =

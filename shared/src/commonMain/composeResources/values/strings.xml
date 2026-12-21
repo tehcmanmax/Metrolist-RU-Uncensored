@@ -75,6 +75,10 @@
     <string name="this_week">This week</string>
     <!-- Translators: Label for last week in the listening history. -->
     <string name="last_week">Last week</string>
+    <!-- Translators: Song menu action in the listening history that edits the title, artists or album saved for one play. -->
+    <string name="edit_history_entry">Edit history entry</string>
+    <!-- Translators: Song menu action in the listening history that deletes one play from the history. -->
+    <string name="remove_from_history">Remove from history</string>
 
     <!-- Translators: Label for most viewed videos in the Home and browse screens. -->
     <string name="most_viewed_videos">Most viewed music videos</string>
@@ -188,6 +192,9 @@
     <string name="remove_all_downloads">Remove all downloads</string>
     <!-- Translators: Imperative action label for add to playlist in the multiple app screens. -->
     <string name="add_to_playlist">Add to playlist</string>
+    <!-- Translators: Include the space after the comma if your language uses one between artist names. -->
+    <string name="artist_list_separator">, </string>
+    <string name="artist_list_ellipsis" translatable="false">…</string>
     <!-- Translators: Imperative action label for view artist in the multiple app screens. -->
     <string name="view_artist">View artist</string>
     <!-- Translators: Imperative action label that opens the artist list for a song with several artists. -->
@@ -345,14 +352,6 @@
     <string name="sleep_timer_separator" translatable="false">:</string>
     <string name="sleep_timer_hour">Hour</string>
     <string name="sleep_timer_minute">Minute</string>
-    <!-- Translators: Content description of the icon button that saves the sleep timer settings as the default. -->
-    <string name="sleep_timer_set_default">Set as default</string>
-    <!-- Translators: Start of the sentence at the top of the sleep timer, followed by the "in" or "at" button: "Stop playback in" / "Stop playback at". -->
-    <string name="sleep_timer_stop_playback">Stop playback</string>
-    <!-- Translators: Sleep timer mode button completing "Stop playback in", for a duration such as 1 hour 15 minutes. -->
-    <string name="sleep_timer_mode_in">in</string>
-    <!-- Translators: Sleep timer mode button completing "Stop playback at", for a time of day such as 21:30. -->
-    <string name="sleep_timer_mode_at">at</string>
     <!-- Translators: Sleep timer chip that pauses playback after the last song of the playlist or queue the user started. -->
     <string name="sleep_timer_end_of_playlist">End of playlist</string>
     <!-- Translators: Sleep timer option that lets the playing song end after the time runs out. -->
@@ -363,18 +362,6 @@
     <string name="sleep_timer_fade">Fade out</string>
     <!-- Translators: Description of the sleep timer option "Fade out". -->
     <string name="sleep_timer_fade_description">Lower the volume over the last minute</string>
-    <!-- Translators: Sleep timer summary in duration mode. %1$s is the time of day playback stops, such as 21:30. -->
-    <string name="sleep_timer_stops_at">Stops at %1$s</string>
-    <!-- Translators: Sleep timer summary in time-of-day mode. %1$s is the time left, such as "1 hour, 15 minutes". -->
-    <string name="sleep_timer_stops_in">In %1$s</string>
-    <!-- Translators: Sleep timer summary in time-of-day mode when the chosen time has already passed today. %1$s is the time left, such as "9 hours, 15 minutes". -->
-    <string name="sleep_timer_stops_tomorrow_in">Tomorrow, in %1$s</string>
-    <!-- Translators: Sleep timer summary when the "End of song" chip is selected. -->
-    <string name="sleep_timer_stops_end_of_song">Stops when this song ends</string>
-    <!-- Translators: Sleep timer summary when the "End of playlist" chip is selected. -->
-    <string name="sleep_timer_stops_end_of_playlist">Stops after the last song in the playlist</string>
-    <!-- Translators: Sleep timer summary when the hour and minute are both zero. -->
-    <string name="sleep_timer_pick_duration">Pick a duration</string>
     <!-- Translators: Content description of the sleep timer button while the timer stops at the end of the playlist. -->
     <string name="sleep_timer_end_of_playlist_description">Sleep timer: end of playlist</string>
     <!-- Translators: Label in the player menu while the sleep timer stops at the end of the playlist. -->
@@ -658,16 +645,10 @@
     <string name="youtube_canvas_quality">YouTube canvas quality</string>
     <!-- Translators: Supporting text for YouTube canvas quality. This is independent from normal music video quality. -->
     <string name="youtube_canvas_quality_desc">Resolution for YouTube music videos used as canvas backgrounds</string>
-    <!-- Translators: Option or section label for YouTube canvas playback mode. -->
-    <string name="youtube_canvas_mode">YouTube canvas playback</string>
     <!-- Translators: Section heading for YouTube videos used as animated Canvas artwork. -->
     <string name="youtube_video_canvas">YouTube video canvas</string>
     <!-- Translators: Switch that enables music-video playback while retaining audio-only playback for video songs when off. -->
     <string name="play_music_videos">Play music videos</string>
-    <!-- Translators: YouTube canvas mode that loops several short segments. -->
-    <string name="youtube_canvas_mode_short_clips">Short clips</string>
-    <!-- Translators: YouTube canvas mode that plays the full video. -->
-    <string name="youtube_canvas_mode_full_video">Full music video</string>
     <!-- Translators: Supporting text beneath the Canvas option in the settings. -->
     <string name="player_canvas_desc">Play Spotify and YouTube Canvas videos behind the expanded player when available. Uses more storage and mobile data.</string>
     <!-- Translators: Imperative action label for enable animated covers in the settings. -->
@@ -1043,10 +1024,6 @@
     <string name="material_you" translatable="false">Material You</string>
     <!-- Translators: Supporting text beneath the material you option in the settings. -->
     <string name="material_you_description">Use a generated Material color scheme</string>
-    <!-- Translators: Title of the appearance switch that toggles the refreshed artwork and thumbnail design. -->
-    <string name="ui_enhancements">UI enhancements</string>
-    <!-- Translators: Supporting text for the UI enhancements switch in appearance settings. -->
-    <string name="ui_enhancements_description">Rounder artwork, expressive artist shapes and playing indicators instead of play buttons</string>
     <!-- Translators: Option or section label for song artwork colors in the settings. -->
     <string name="song_artwork_colors">Colors from song artwork</string>
     <!-- Translators: Supporting text beneath the song artwork colors option in the settings. -->
@@ -1088,10 +1065,12 @@
     <string name="app_icon_leap_light">Leap Light</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
     <string name="app_icon_metromallow">Metromallow</string>
+    <string name="app_icon_neural_aero">Neural Aero</string>
+    <string name="app_icon_neural_synth">Neural Synth</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
-    <string name="app_icon_pride_aurora">Pride Aurora</string>
+    <string name="app_icon_rainbow_aurora">Rainbow Aurora</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
-    <string name="app_icon_pride_spectrum">Pride Spectrum</string>
+    <string name="app_icon_rainbow_spectrum">Rainbow Spectrum</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
     <string name="app_icon_static">Static</string>
     <!-- Translators: Name of an alternate app icon in the icon picker. -->
@@ -1102,6 +1081,30 @@
     <string name="app_icon_gradient_light">Gradient Light</string>
     <string name="app_icon_train_black">Train Black</string>
     <string name="app_icon_train_white">Train White</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_palestine">Palestine</string>
+    <string name="app_icon_palestine_keffiyeh_soft">Keffiyeh Soft</string>
+    <string name="app_icon_palestine_keffiyeh_gray">Keffiyeh Gray</string>
+    <string name="app_icon_palestine_keffiyeh_classic">Keffiyeh Classic</string>
+    <string name="app_icon_palestine_plain">Palestine Plain</string>
+    <string name="app_icon_palestine_white">Palestine White</string>
+    <string name="app_icon_palestine_flag">Palestine Flag</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_plus">Plus</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_pink_sass">Pink Sass</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_midnight_blue">Midnight Blue</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_electric_lime">Electric Lime</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_ember">Ember</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_deep_teal">Deep Teal</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_lavender">Lavender</string>
+    <!-- Translators: Name of an alternate app icon in the icon picker. -->
+    <string name="app_icon_grape">Grape</string>
     <!-- Translators: Imperative action label for choose in the font settings. -->
     <string name="app_font_choose">Choose font file</string>
     <!-- Translators: Supporting text beneath the picker option; retained for translation compatibility but not currently referenced by app code. -->
@@ -1365,7 +1368,7 @@
     <!-- Translators: Option or section label for pinned playlists in the Android Auto settings. -->
     <string name="android_auto_pinned_playlists">Pinned driving playlists</string>
     <!-- Translators: Supporting text beneath the pinned playlists option in the Android Auto settings. -->
-    <string name="android_auto_pinned_playlists_desc">Choose up to six playlists to show first on the car home screen for one-tap playback. Their selection order is preserved.</string>
+    <string name="android_auto_pinned_playlists_order">Playlists appear on the car home screen in the order you pin them.</string>
     <!-- Translators: Option or section label for pinned playlists count in the Android Auto settings. %1$d is the pinned playlist count; %2$d is the total playlist count. -->
     <string name="android_auto_pinned_playlists_count">Pinned: %1$d of %2$d</string>
     <!-- Translators: Imperative action label for choose pinned playlists in the Android Auto settings. -->
@@ -1507,6 +1510,10 @@
     <!-- Translators: Message explaining playlist import no matches; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Supporting text beneath the restore export option in the Backup & Restore. -->
     <string name="backup_restore_export_desc">Export settings, library database, playlists, likes, and history to a zip file</string>
+    <!-- Translators: Backup & Restore option that creates a backup and opens the system share sheet instead of saving it to a chosen folder. -->
+    <string name="backup_share_title">Share backup</string>
+    <!-- Translators: Supporting text beneath the share backup option in the Backup & Restore. -->
+    <string name="backup_share_desc">Create a backup and send it straight to another app</string>
     <!-- Translators: Supporting text beneath the restore import option in the Backup & Restore. -->
     <string name="backup_restore_import_desc">Restore a Metrolist RU Uncensored backup. The app will restart after a successful restore.</string>
     <!-- Translators: Progress or status message for restore busy in the Backup & Restore. -->
@@ -1730,10 +1737,12 @@
     <string name="minimum_song_duration">Minimum song duration</string>
     <!-- Translators: Supporting text beneath the minimum song duration option in the settings. %1$d is the minimum duration in seconds. -->
     <string name="minimum_song_duration_desc">Hide songs shorter than %1$d seconds</string>
+    <string name="skip_soundproof_artists">Skip AI music with SoundProof</string>
+    <string name="skip_soundproof_artists_desc">Download the SoundProof list from GitHub daily. Metrolist checks artist names on this device and may skip artists who share a name. Data by NuclearBlox (ODbL 1.0) and Soul0verAI by xoundbyte (CC BY 4.0).</string>
     <!-- Translators: Imperative action label for block AI slop artists in the settings. -->
     <string name="block_ai_slop_artists">Hide AI-generated music</string>
     <!-- Translators: Supporting text beneath the block AI slop artists option in the settings. -->
-    <string name="block_ai_slop_artists_desc">Check visible songs with YouTube Music and hide those labeled as AI-generated. Also hide artists on Override92/AiSList. The CC BY-NC 4.0 list updates daily and works offline.</string>
+    <string name="block_ai_slop_artists_desc">Check visible songs with YouTube Music. Songs labeled as AI-generated are hidden from Home, radio and suggestions, and show an AI badge in your playlists, library and search. Also hide artists on Override92/AiSList. The CC BY-NC 4.0 list updates daily and works offline.</string>
 
     <!-- Settings: Listen Together -->
     <!-- Translators: Imperative action label for create room; retained for translation compatibility but not currently referenced by app code. -->
@@ -1793,6 +1802,7 @@
     <string name="listen_together_host">Host</string>
     <!-- Verb for the tab that starts a room. listen_together_host names the host role. -->
     <string name="listen_together_host_action">Host</string>
+    <string name="listen_together_transfer_host">Transfer host</string>
 
     <!-- Settings: Player Style -->
     <!-- Translators: Option or section label for player type in the settings. -->
@@ -2373,8 +2383,6 @@
     <string name="export_saved">Export saved</string>
     <!-- Translators: Option or section label for full screen in the settings and desktop player. -->
     <string name="full_screen">Full screen</string>
-    <!-- Translators: Imperative action label for enter pip in the music video player and desktop player. -->
-    <string name="enter_pip" tools:ignore="MissingTranslation">Enter picture-in-picture</string>
     <!-- Translators: Imperative action label for enter fullscreen in the music video player. -->
     <string name="enter_fullscreen" tools:ignore="MissingTranslation">Enter fullscreen</string>
     <!-- Translators: Label for genre; retained for translation compatibility but not currently referenced by app code. -->
@@ -3120,6 +3128,12 @@
     <string name="seek_seconds_addup">Progressive seek</string>
     <!-- Translators: Supporting text beneath the progressive seek option in the settings. -->
     <string name="seek_seconds_addup_desc">Increase the skip amount with each rapid seek</string>
+    <!-- Translators: Settings option that makes next and previous seek within a podcast episode instead of changing track. -->
+    <string name="podcast_seek_on_skip">Podcast seek on skip</string>
+    <!-- Translators: Supporting text beneath the podcast seek on skip option in the settings. -->
+    <string name="podcast_seek_on_skip_desc">Next and previous seek by the seek duration in podcast episodes instead of changing track. Press and hold next or previous on screen, or press three times quickly with car controls, to change episode</string>
+    <string name="podcast_skip_next_episode">Skip to next episode</string>
+    <string name="podcast_skip_previous_episode">Skip to previous episode</string>
     <!-- Translators: Screen-reader description for the seek overlay; %1$s is the direction (e.g. "Forward") and %2$s is the amount (e.g. "10 s"). -->
     <string name="seek_feedback_description">%1$s, %2$s</string>
     <!-- Translators: Option or section label for gradient in the settings. -->
@@ -3179,6 +3193,9 @@
     <string name="auto_download_on_like">Auto download on like</string>
     <!-- Translators: Settings switch that downloads every song of an album or playlist when it is saved to the library. -->
     <string name="auto_download_saved_collections">Auto download saved albums and playlists</string>
+    <!-- Translators: This switch applies to playlists the user has already downloaded. -->
+    <string name="auto_download_playlist_additions">Keep playlists downloaded</string>
+    <string name="auto_download_playlist_additions_desc">Automatically download new and missing songs from playlists you have downloaded.</string>
     <!-- Translators: Supporting text beneath the auto download on like option; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Confirmation prompt for clear song cache dialog in the settings. -->
     <string name="clear_song_cache_dialog">Clear all cached songs?</string>
@@ -3317,12 +3334,6 @@
     <!-- Translators: Option or section label for password in the integration settings. -->
     <string name="password">Password</string>
 
-    <!-- Translators: Supporting text beneath the details option in the playback queue. -->
-    <string name="details_desc">View song information</string>
-    <!-- Translators: Supporting text beneath the play next option in the media item menus and playback queue. -->
-    <string name="play_next_desc">Add to the top of your queue</string>
-    <!-- Translators: Supporting text beneath the add to queue option in the media item menus and playback queue. -->
-    <string name="add_to_queue_desc">Add to the bottom of your queue</string>
     <!-- Translators: Supporting text beneath the download option in the downloads. -->
     <string name="download_desc">Make available for offline playback</string>
     <!-- Translators: Supporting text beneath the refetch option in the multiple app screens. -->
@@ -3575,6 +3586,10 @@
     <string name="pin_to_speed_dial">Pin to Speed dial</string>
     <!-- Translators: Imperative action label for unpin from speed dial in the multiple app screens. -->
     <string name="unpin_from_speed_dial">Unpin from Speed dial</string>
+    <!-- Translators: Menu action that moves a pinned item one place toward the start of Speed dial. -->
+    <string name="speed_dial_move_earlier">Move earlier in Speed dial</string>
+    <!-- Translators: Menu action that moves a pinned item one place toward the end of Speed dial. -->
+    <string name="speed_dial_move_later">Move later in Speed dial</string>
 
     <!-- Translators: Dialog or notice body text for logout dialog; retained for translation compatibility but not currently referenced by app code. -->
     <!-- Translators: Imperative action label for view podcast in the media item menus and media item menu. -->
@@ -3917,6 +3932,8 @@
     <string name="settings_home_sections">Home sections</string>
     <!-- Translators: Supporting text beneath the sections option in the settings. -->
     <string name="settings_home_sections_description">Choose which sections appear on the home page</string>
+    <string name="settings_home_sections_selected_only">Show only selected sections</string>
+    <string name="settings_home_sections_selected_only_description">New sections stay hidden until you turn them on here.</string>
     <!-- Translators: Option or section label for section items in the settings. %1$d is the item count. -->
     <string name="settings_home_section_items">%1$d items</string>
     <!-- Translators: Option or section label for section dynamic in the settings. -->
@@ -4100,6 +4117,8 @@
     <string name="start_login_process">Start login process</string>
     <!-- Translators: Label for complete sign in in the sign-in flow. -->
     <string name="complete_sign_in">Complete sign-in</string>
+    <!-- Translators: Error shown when the sign-in screen cannot start the system WebView. -->
+    <string name="login_webview_unavailable">The sign-in page could not open. Enable or update Android System WebView or Chrome, then try again.</string>
     <!-- Translators: Message explaining YouTube login WebView unwritable in the sign-in flow. -->
     <string name="youtube_login_webview_unwritable">YouTube login cannot start because its WebView data directory is not writable.</string>
     <!-- Translators: Message explaining login WebView unwritable in the Discord integration. -->
@@ -4832,6 +4851,7 @@
     <string name="login_window_closed_unfinished">Login window closed without finishing.</string>
     <!-- Translators: Error message about login window closed or in the sign-in flow. -->
     <string name="login_window_closed_or_failed">Login window closed or failed.</string>
+    <string name="login_webview2_unavailable">Microsoft Edge WebView2 is missing or blocked on this computer, so the login window cannot open. Use Token login to sign in instead.</string>
     <!-- Translators: Error message about login helper in the sign-in flow. %1$s is the helper error details. -->
     <string name="login_helper_failed">Helper failed: %1$s</string>
 
@@ -5356,6 +5376,9 @@
     <string name="partial_song_count">≥ %1$s</string>
     <string name="http_status_code">HTTP %1$d</string>
     <string name="recognition_match_found">Match found</string>
+    <string name="recognition_resolving_youtube">Finding on YouTube Music…</string>
+    <string name="recognition_not_on_youtube">No match found on YouTube Music</string>
+    <string name="search_in_app">Search in Metrolist</string>
     <string name="recognition_listening_hint">Hold your phone near the music</string>
     <string name="recognition_listening_internal_hint">Listening to device audio</string>
     <string name="no_recognized_songs_hint">Songs you identify will show up here.</string>
@@ -5370,9 +5393,14 @@
     <!-- Translators: Status under the lyrics offset value when no offset is applied. -->
     <string name="lyrics_offset_in_sync">In sync</string>
     <string name="milliseconds_unit">ms</string>
+    <string name="skip_all">Skip all</string>
+    <string name="copy_error">Copy error</string>
+    <string name="playlist_save_stopped">Stopped adding to %1$s. Retry to finish.</string>
+    <string name="playlist_cache_failed">Saved to %1$s on YouTube. Retry to refresh this device.</string>
+    <string name="playlist_save_failed">Couldn't add to %1$s</string>
+    <string name="playlist_save_pending">Saved to %1$s. Will sync when online.</string>
+    <string name="playlist_save_skipped">Skipped duplicates in %1$s</string>
     <string name="playlist_add_progress">Processed %1$d of %2$d tracks</string>
-    <string name="playlist_add_stopped">%1$d tracks completed or already present; %2$d tracks remain unconfirmed. Completed additions were kept.</string>
-    <string name="playlist_add_uncertain">The last request may have succeeded. Check the playlist before retrying.</string>
     <string name="upload_sign_in_required">Sign in to YouTube Music before uploading songs.</string>
     <string name="upload_unsupported_type">YouTube Music does not support this file format. Convert it to MP3, M4A, WMA, FLAC, or OGG before uploading. Ogg Opus files (.opus) are also supported.</string>
     <string name="upload_empty_file">The selected file is empty or its size is unavailable.</string>
@@ -5395,11 +5423,15 @@
     </plurals>
     <!-- Translators: Background import notice. Quantity is the number of source playlists; %1$s is the localized song count; %2$d is the playlist count. -->
     <plurals name="import_playlists_notice">
-        <item quantity="one">Importing %1$s from one playlist. The import will run in the background and notify you when finished.</item>
+        <item quantity="one">Importing %1$s from %2$d playlist. The import will run in the background and notify you when finished.</item>
         <item quantity="other">Importing %1$s from %2$d playlists. The import will run in the background and notify you when finished.</item>
     </plurals>
     <string name="settings_storage_summary">%1$s used • %2$s free</string>
     <string name="new_badge">New</string>
+    <!-- Translators: Short badge on songs YouTube Music labels as AI-generated. Keep it to two or three characters. -->
+    <string name="ai_badge">AI</string>
+    <!-- Translators: Screen reader description of the AI badge on a song row. -->
+    <string name="ai_badge_description">Labeled as AI-generated by YouTube Music</string>
     <string name="live">LIVE</string>
     <string name="playback_event_log_raw_description">Always-on playback diagnostics. Copy or export this raw log when playback breaks.</string>
     <string name="playback_event_log_raw_empty">No playback events recorded yet. Play a track to capture diagnostics.</string>
@@ -5598,6 +5630,10 @@
     <string name="sponsorblock_podcasts_description">Skip sponsors, self-promotion and interaction reminders in podcast episodes only. (https://sponsor.ajay.app)</string>
     <string name="sponsorblock_skipped">Skipped promotional segment</string>
     <string name="episode_played">Played</string>
+    <!-- Translators: Imperative action label for marking a podcast episode as played. -->
+    <string name="mark_as_played">Mark as played</string>
+    <!-- Translators: Imperative action label for marking a podcast episode as unplayed. -->
+    <string name="mark_as_unplayed">Mark as unplayed</string>
     <string name="lastfm_service_error">Last.fm sign-in is unavailable. Please try again later.</string>
     <string name="crash_logs" translatable="false">Crash logs</string>
     <string name="crash_restart" translatable="false">Restart app</string>
@@ -5680,6 +5716,8 @@
     <string name="playback_reconnecting">Reconnecting...</string>
     <string name="keep_paused_on_song_change">Keep paused when changing songs</string>
     <string name="keep_paused_on_song_change_description">Stay paused when skipping or selecting another song on this device</string>
+    <string name="play_alongside_other_apps">Play alongside other apps</string>
+    <string name="play_alongside_other_apps_description">Keep music playing when other apps play audio or use the microphone. Metrolist won't request audio focus except in cars, which need it to play sound.</string>
     <string name="crash_action_download" translatable="false">Download</string>
     <string name="crash_back" translatable="false">Back</string>
     <string name="crash_cancel" translatable="false">Cancel</string>
@@ -5799,7 +5837,6 @@
     <string name="settings_player_control_summary">Show this control in the expanded player</string>
     <string name="settings_mini_player_control_summary">Show this control in the mini player</string>
     <string name="settings_mini_player_progress_summary">Show playback progress around the mini player's artwork</string>
-    <string name="settings_canvas_playback_summary">Play short clips or the full music video behind the player</string>
     <string name="settings_normalization_summary">Balance volume between songs to avoid large changes</string>
     <string name="settings_loudness_target_summary">Set the target loudness when audio normalization is on</string>
     <string name="settings_stop_on_close_summary">Stop playback when Metrolist RU Uncensored is swiped out of recent apps. On Android TV, playback also pauses when you leave the app.</string>
@@ -5983,4 +6020,38 @@
     <string name="diagnostics_unavailable" translatable="false">unavailable</string>
     <string name="diagnostics_android" translatable="false">Android</string>
     <string name="linux_audio_legacy_fallback">Metrolist RU Uncensored uses PipeWire for audio on Linux. PipeWire is unavailable, so playback is using the legacy audio output. PulseAudio users can keep listening or switch to PipeWire.</string>
+    <!-- Remote API (HTTP endpoints for scripts, with an optional MCP adapter for AI assistants) -->
+    <string name="remote_api_title">Remote API</string>
+    <string name="settings_remote_api_overview">Let scripts and AI assistants manage playlists and playback</string>
+    <string name="remote_api_enable">Enable remote API</string>
+    <string name="remote_api_summary">Lets scripts and AI assistants search songs, create and edit playlists and control playback over HTTP. Every client needs its own access token.</string>
+    <string name="remote_api_footer">The API runs while Metrolist is open. By default, only apps on this device can connect.</string>
+    <string name="remote_api_failed">The remote API could not start</string>
+    <!-- Translators: MCP is the Model Context Protocol; keep the abbreviation untranslated. -->
+    <string name="remote_api_mcp">MCP adapter</string>
+    <string name="remote_api_mcp_summary">Also serve the Model Context Protocol for AI assistants. It uses the same clients and permissions as the API.</string>
+    <string name="remote_api_allow_network">Allow other devices</string>
+    <string name="remote_api_allow_network_summary">Clients send access tokens in cleartext over HTTP. Anyone who can read the traffic can use the token. Only enable this on a trusted network or VPN.</string>
+    <string name="remote_api_port">Port</string>
+    <!-- Translators: %1$d and %2$d are the lowest and highest allowed port numbers. -->
+    <string name="remote_api_port_hint">%1$d to %2$d</string>
+    <string name="remote_api_address">API address</string>
+    <string name="remote_api_mcp_address">MCP address</string>
+    <string name="remote_api_token">Access token</string>
+    <string name="remote_api_clients">Clients</string>
+    <string name="remote_api_add_client">Add client</string>
+    <string name="remote_api_add_client_summary">Create an access token for a script or assistant</string>
+    <string name="remote_api_client_name_hint">Client name</string>
+    <!-- Translators: %1$s is the name of the client that was just added. -->
+    <string name="remote_api_new_token">Token for %1$s</string>
+    <!-- Translators: %1$s is the access token, shown once so it can be copied or typed on another device. -->
+    <string name="remote_api_new_token_summary">%1$s\nCopy it now. It is not shown again.</string>
+    <string name="remote_api_new_token_done">Done</string>
+    <!-- Translators: %1$s is the date and time a client last used the API. -->
+    <string name="remote_api_client_last_used">Last used %1$s</string>
+    <string name="remote_api_client_never_used">Never used</string>
+    <string name="remote_api_local_network_denied">Other devices cannot reach Metrolist without the local network permission. Allow it in the system settings to turn this on.</string>
+    <string name="remote_api_revoke">Revoke</string>
+    <!-- Translators: %1$s is the name of a client. -->
+    <string name="remote_api_revoke_message">%1$s is disconnected and can no longer connect. This cannot be undone.</string>
 </resources>

@@ -10,6 +10,7 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.isLive
 import com.metrolist.shared.playback.PlaybackFailureCategory
 import com.metrolist.shared.playback.PlaybackFailureClassifier
+import com.metrolist.shared.playback.ffmpeg.AudioOutputFormat
 import com.metrolist.shared.playback.ffmpeg.AudioPlayer
 import com.metrolist.shared.playback.ffmpeg.AudioPlayerFailureSource
 import com.metrolist.shared.playback.ffmpeg.AudioRenderer
@@ -249,6 +250,9 @@ class MusicPlayer(
     private var nextExpectedCurrentInstanceId = 0L
     private var nextExpectedCurrentVideoId: String? = null
     private var nextStartsPaused = false
+
+    // Set once the prepared next song is prebuffered and registered with the queue, so it can continue on the current output.
+    private var nextContinuous = false
     private var nextGeneration = 0L
     private var recoveryReportingFloor: RecoveryReportingFloor? = null
     private val playbackInstanceCounter = AtomicLong(0L)
@@ -1172,7 +1176,10 @@ class MusicPlayer(
                         return@synchronized null
                     }
                     val old = audioPlayer
-                    if (interruptedSource === old) resumeCommittedPlayback = old.wantsPlayback
+                    // A completed player no longer requests playback, so a pending intent (including pause or resume
+                    // during recovery) decides whether the replacement plays.
+                    if (interruptedSource === old) resumeCommittedPlayback = pendingPlaybackIntent ?: old.wantsPlayback
+                    pendingPlaybackIntent = null
                     if (warmingReplacement) old.pauseForHandoff()
                     if (recoveryPlaybackInstanceId == null) {
                         stoppedPlayback = currentPlaybackInstanceId.takeIf { it > 0L }?.let { it to old.getCurrentPosition() }
@@ -1317,7 +1324,16 @@ class MusicPlayer(
             finishFadingOut()
             audioPlayer.pause()
             if (controllerClock == null) _isPlaying.value = false
-            if (isCrossfading) nextPlayer?.pause() else nextPlayer?.setOutputWarm(false)
+            val next = nextPlayer
+            if (next?.adoptedOutput == true) {
+                // The next song's player owns the output and is playing this song's queued tail.
+                next.pause()
+                nextStartsPaused = false
+            } else if (isCrossfading) {
+                next?.pause()
+            } else {
+                next?.setOutputWarm(false)
+            }
             warmingCandidates.forEach { it.setOutputWarm(false) }
         }
     }
@@ -1335,7 +1351,16 @@ class MusicPlayer(
             if (pendingPlaybackIntent != null) pendingPlaybackIntent = true
             audioPlayer.resume()
             if (controllerClock == null && audioPlayer.isPlaying()) _isPlaying.value = true
-            if (isCrossfading && !nextStartsPaused) nextPlayer?.resume() else nextPlayer?.setOutputWarm(true)
+            val next = nextPlayer
+            if (next?.adoptedOutput == true) {
+                next.resume()
+                nextStartsPaused = true
+                if (controllerClock == null && next.isPlaying()) _isPlaying.value = true
+            } else if (isCrossfading && !nextStartsPaused) {
+                next?.resume()
+            } else {
+                next?.setOutputWarm(true)
+            }
             warmingCandidates.forEach { it.setOutputWarm(true) }
         }
     }
@@ -1677,6 +1702,7 @@ class MusicPlayer(
         startPaused: Boolean = false,
         shouldCommit: () -> Boolean = { true },
         song: SongItem? = null,
+        continuous: Boolean = false,
     ): PlaybackPreloadToken? {
         val preloadPlayer =
             createAudioPlayer().also {
@@ -1687,6 +1713,7 @@ class MusicPlayer(
         var previousPlayer: AudioPlayer? = null
         var previousReporter: YouTubePlaybackReporter? = null
         var previousPlaybackInstanceId = 0L
+        var outputFormat: AudioOutputFormat? = null
         val generation =
             synchronized(playerLock) {
                 if (!shouldCommit() || currentPlaybackInstanceId != expectedCurrentPlaybackInstanceId ||
@@ -1712,6 +1739,9 @@ class MusicPlayer(
                 nextExpectedCurrentInstanceId = expectedCurrentPlaybackInstanceId
                 nextExpectedCurrentVideoId = expectedCurrentVideoId
                 nextStartsPaused = startPaused
+                nextContinuous = false
+                // Decoding at the current output's rate and layout lets the next song share its output line.
+                if (continuous) outputFormat = audioPlayer.outputFormat
                 reportedNextPlayerFailure = false
                 nextGeneration
             }
@@ -1721,7 +1751,7 @@ class MusicPlayer(
         }
         previousPlayer?.close()
         return try {
-            val prepared = preloadPlayer.prepareResource(resource, startPaused = true, song = song)
+            val prepared = preloadPlayer.prepareResource(resource, startPaused = true, song = song, outputFormat = outputFormat)
             if (!prepared) {
                 discardPreparedNext(preloadPlayer, generation)
                 return null
@@ -1781,6 +1811,7 @@ class MusicPlayer(
                 nextExpectedCurrentInstanceId = 0L
                 nextExpectedCurrentVideoId = null
                 nextStartsPaused = false
+                nextContinuous = false
                 nextPlaybackInstanceId = 0L
                 reportedNextPlayerFailure = false
             }
@@ -1808,10 +1839,34 @@ class MusicPlayer(
                 currentPlaybackInstanceId == nextExpectedCurrentInstanceId && primaryVideoId == nextExpectedCurrentVideoId
         }
 
+    /**
+     * Stops the prepared next song from taking over the output before a seek cancels it. Returns false when the current
+     * song has already ended into the next song's output, which its pending EOF promotes, so the seek must not apply.
+     */
+    fun releaseOutputHandoff(): Boolean =
+        synchronized(playerLock) {
+            val next = nextPlayer ?: return true
+            // Revoking takes the successor's seekLock, so adoptedOutput is final once it returns.
+            next.setOutputAdoptionAllowed(false)
+            nextContinuous = false
+            !next.adoptedOutput
+        }
+
+    /** Lets the prepared next song take over the output once the queue can promote it at the current song's end. */
+    fun allowContinuousTransition(token: PlaybackPreloadToken): Boolean =
+        synchronized(playerLock) {
+            val next = nextPlayer
+            if (next == null || !isPreloadedNextActive(token) || nextPlayerFailed || isCrossfading) return false
+            nextContinuous = true
+            next.setOutputAdoptionAllowed(true)
+            true
+        }
+
     fun startNextPlayback(token: PlaybackPreloadToken): Boolean =
         synchronized(playerLock) {
             if (!isPreloadedNextActive(token) || nextPlayerFailed) return false
             nextStartsPaused = false
+            nextContinuous = false
             if (audioPlayer.wantsPlayback) nextPlayer?.resume()
             true
         }
@@ -1868,6 +1923,7 @@ class MusicPlayer(
             nextExpectedCurrentInstanceId = 0L
             nextExpectedCurrentVideoId = null
             nextStartsPaused = false
+            nextContinuous = false
             currentPlaybackInstanceId = nextPlaybackInstanceId
             recoveryReportingFloor = null
             nextPlaybackInstanceId = 0L
@@ -2024,6 +2080,7 @@ class MusicPlayer(
                 nextExpectedCurrentInstanceId = 0L
                 nextExpectedCurrentVideoId = null
                 nextStartsPaused = false
+                nextContinuous = false
                 nextPlaybackInstanceId = 0L
                 reportedNextPlayerFailure = false
                 // An outgoing tail owns the promoted track's gain until it finishes.
@@ -2033,6 +2090,8 @@ class MusicPlayer(
                 player
             }
         if (cancelledPlayer != null) {
+            // An output-handoff already holding the successor finishes or fails before the close begins.
+            cancelledPlayer.setOutputAdoptionAllowed(false)
             cancelledReporter?.let {
                 it.onPlaybackStopped(cancelledPlaybackInstanceId, cancelledPlayer.getCurrentPosition())
                 retirePlaybackReporter(it)
@@ -2229,23 +2288,70 @@ class MusicPlayer(
             )
         }
 
+    // Cut-off cached audio goes to recovery instead of handing its output to the next song.
+    private fun endsCachedAudioEarly(player: AudioPlayer): Boolean =
+        currentPlaybackResource.value?.profileId == CACHED_AUDIO_PROFILE_ID &&
+            cachedAudioEndedEarly(player.getCurrentPosition(), player.getDuration(), _currentSong.value?.duration?.times(1000L))
+
+    // Recovery drops the cache entry and continues from the network where the cached file ran out.
+    private fun incompleteCachedAudioFailure(completedPlayer: AudioPlayer): PlaybackFailure? {
+        val videoId = primaryVideoId
+        if (controllerClock != null || isCrossfading || currentPlaybackInstanceId == 0L || videoId == null ||
+            _streamFailure.subscriptionCount.value == 0 || currentPlaybackResource.value?.profileId != CACHED_AUDIO_PROFILE_ID
+        ) {
+            return null
+        }
+        val positionMs = completedPlayer.getCurrentPosition()
+        val durationMs = completedPlayer.getDuration()
+        if (!cachedAudioEndedEarly(positionMs, durationMs, _currentSong.value?.duration?.times(1000L))) return null
+        // Completion already cleared the player's playback request; keep playing so recovery resumes at the cut point.
+        pendingPlaybackIntent = true
+        return PlaybackFailure(
+            stage = "audio_stream",
+            message = "Cached audio ended before its duration",
+            cause = IncompleteCachedAudioException(positionMs, durationMs),
+            sourceName = AudioPlayerFailureSource.STREAM.name,
+            videoId = videoId,
+            playbackInstanceId = currentPlaybackInstanceId,
+            playbackPositionMs = positionMs,
+            resumePlayback = true,
+            category = PlaybackFailureCategory.UNKNOWN,
+        )
+    }
+
     private fun createAudioPlayer(): AudioPlayer =
         AudioPlayer(
             rendererFactory = rendererFactory,
+            gaplessSuccessor = { ending ->
+                synchronized(playerLock) {
+                    nextPlayer
+                        ?.takeIf {
+                            nextContinuous && ending === audioPlayer && !isCrossfading && controllerClock == null &&
+                                currentPlaybackInstanceId == nextExpectedCurrentInstanceId &&
+                                primaryVideoId == nextExpectedCurrentVideoId && !endsCachedAudioEarly(ending)
+                        }?.also {
+                            // Gain applies as PCM is queued, so the next song's first sample needs its full gain.
+                            nextTransitionGain = 1f
+                            applyPlaybackGains()
+                        }
+                }
+            },
             onStateChanged = {
                 sampleChanges.trySend(Unit)
                 _playbackStateChanges.update { it + 1L }
             },
             onPlaybackCompleted = { completedPlayer ->
                 scope.launch {
+                    var incompleteCachedAudio: PlaybackFailure? = null
                     val completed =
                         synchronized(playerLock) {
                             when (completedPlayer) {
                                 audioPlayer -> {
                                     // The promoted track can end before the outgoing tail does.
                                     finishFadingOut()
+                                    incompleteCachedAudio = incompleteCachedAudioFailure(completedPlayer)
                                     currentPlaybackInstanceId
-                                        .takeIf { it > 0L && primaryVideoId != null }
+                                        .takeIf { it > 0L && primaryVideoId != null && incompleteCachedAudio == null }
                                         ?.let { Triple(it, playbackReporter, true) }
                                 }
 
@@ -2265,6 +2371,10 @@ class MusicPlayer(
                                 }
                             }
                         }
+                    incompleteCachedAudio?.let {
+                        _streamFailure.emit(it)
+                        return@launch
+                    }
                     if (completed != null) {
                         completed.second.onPlaybackEnded(
                             playbackInstanceId = completed.first,
@@ -2315,6 +2425,7 @@ class MusicPlayer(
                                     nextExpectedCurrentInstanceId = 0L
                                     nextExpectedCurrentVideoId = null
                                     nextStartsPaused = false
+                                    nextContinuous = false
                                     nextPlaybackInstanceId = 0L
                                     reportedNextPlayerFailure = true
                                     _playbackStateChanges.update { it + 1L }
@@ -2462,6 +2573,7 @@ class MusicPlayer(
         startPaused: Boolean,
         song: SongItem? = null,
         recoveryState: RecoveryState? = null,
+        outputFormat: AudioOutputFormat? = null,
     ): Boolean {
         val state = recoveryState ?: RecoveryState()
         synchronized(playerLock) {
@@ -2470,12 +2582,12 @@ class MusicPlayer(
             activeDirectRenewals.remove(this)
         }
         return playbackCompleteStream(resource)?.let { input ->
-            prepareStream(input, resource.maximumDirectInputSize(), startPaused)
+            prepareStream(input, resource.maximumDirectInputSize(), startPaused, outputFormat)
         } ?: resource.sabrInputStream()?.let { input ->
-            prepareStream(input, resource.maximumSabrInputSize(), startPaused)
+            prepareStream(input, resource.maximumSabrInputSize(), startPaused, outputFormat)
         } ?: resource.httpRangeInputStream(song, this, state)?.let { input ->
-            prepareStream(input, resource.maximumDirectInputSize(), startPaused)
-        } ?: prepareFile(resource.url, resource.headers, startPaused)
+            prepareStream(input, resource.maximumDirectInputSize(), startPaused, outputFormat)
+        } ?: prepareFile(resource.url, resource.headers, startPaused, outputFormat)
     }
 
     private fun PlaybackResource.httpRangeInputStream(

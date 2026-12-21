@@ -48,6 +48,8 @@ Send `PITCH` only to a capable target. Snapshots and scalar updates may carry pi
 
 Capable peers can send scalar `UPDATE` against an accepted `queueRevision` and nonempty `queueStateId`. Cache misses request full `STATE`. New queues still require occurrence, shareability, scalar and transport-size validation. Preserve duplicate occurrences and revision checks for indexed commands.
 
+Targets include the latest explicit playback selection's revision in `STATE` and `UPDATE` for other controllers. A controller discards pending album playback when that revision is newer than its last accepted state. Automatic advances leave `selectionRevision` unchanged. Older targets omit the field, so their controllers cannot distinguish an explicit selection from automatic advancement.
+
 Legacy peers receive full state on track/scrobble-session changes and one-second progress. Clock-capable peers use immediate changes and less frequent corrections. Clocks honor speed, pause, buffering and duration. Retain scrobble sessions for transfer.
 
 `REORDER` sends a revision-checked permutation containing every queue index once. The target preserves the current occurrence, position and shuffle identity even if playback advances in transit. Android media-session bulk edits are rejected while following another device.
@@ -55,6 +57,8 @@ Legacy peers receive full state on track/scrobble-session changes and one-second
 REMOVE may carry `advanceCurrentToSuccessor`, `successorIndex` and `expectedTrackRevision`. A removal with a stale expected track revision is rejected so an intervening track change cannot remove a newly current occurrence or apply an obsolete successor. iOS retains consecutive removals for one Undo action and rejects unrelated queue edits or session changes. Removing again after an unrelated edit starts a new Undo batch and replaces the records offered by the UI. The first local removal after remote control also replaces the remote Undo records; later local removals share the local batch. RESTORE_QUEUE accepts `startPlaying` to restore the playback intent captured when removing entries. With `preserveCurrentTrack`, its `indices` identify the removed entries in the restored queue. The target validates the remaining queue and maps its live current occurrence into the restored order, retaining position, readiness and playing state even for duplicate songs. Older targets ignore this optional restore policy and may reselect the saved track.
 
 SELECT, REPLACE_QUEUE and manual NEXT/PREVIOUS accept `startPlaying` to honor Keep Paused. Without it, selecting a new track still starts playback; natural advancement omits the field and starts playback. Retaining the ready current track also retains its playing state. Older targets may ignore manual skip intent. ADD and PLAY_NEXT carry `preventDuplicates`, which the target applies to its current queue. An omitted or false value allows duplicates. Older targets ignore the new optional field and may still insert duplicates; no playback version change is required.
+
+With Keep Paused enabled, a backward artwork swipe sends SELECT with `preservePlaying`. The target keeps the playing state after processing earlier commands, even if the controller has yet to receive their updates. Older targets use the controller's `startPlaying` estimate.
 
 When an Android user taps a suggestion, SELECT carries `promoteSuggestion` and the destination index. The target marks only that occurrence as manually added, even if playback has advanced since the tap. Ordinary selections leave the source unchanged. Older targets ignore the flag.
 
@@ -86,30 +90,13 @@ Login retains a valid identity extracted from the WebView. If it is missing, acc
 
 Unresolved account IDs cannot pair. Exchange the `resolved` flag without an account proof so peers can show identity recovery instead of a false account mismatch. Obtain fresh account identity by signing in and selecting the same channel. Never guess a channel or allow unresolved identities. Genuine mismatches stay blocked.
 
-## Verification
-
-Run affected [platform checks](checks.md#platform-checks), including Device Connect protocol, crypto, admission, outbox, chunk and controller tests. Native checks need two clients for mutual approval, reconnect, direct IP, transfer, pull-back, clock correction and queue reordering with duplicate songs. On iOS, also check local-network permission denial, permission changes in system Settings, background suspension and foreground reconnect. iOS may suspend an idle controller in the background; the app restores discovery and authenticated links when it returns. A target that keeps playing uses the existing background audio session.
-
-For iOS Now Playing, follow a target from a fresh launch with no prior local song, then repeat after playing a different local song. Check the lock screen and Control Center for the target's title, artist, artwork, duration, position, speed and queue occurrence. Exercise Play, Pause, toggle, seek, Next, Previous and Like. Pause and buffer the target, change its speed, and use duplicate queue entries. Keep the phone silent and confirm it records no followed listening time or history. Retarget while artwork is loading, including between targets with the same song ID but different metadata or artwork. The prior request must never replace the new artwork. Check CLEAR, disconnect, failed provisional transfer with both empty and populated prior queues, and matching pull-back. System metadata must clear on exit; restored queues stay paused until requested, and confirmed pull-back publishes the resulting local playback. Check a Cast session and a locked Listen Together guest afterward. Actual iPhone behavior for these scenarios remains unverified.
-
-Also check remote removal followed by a local removal before Undo expires, a failed recommendation bootstrap at synced queue completion, and follower Next at a finite queue boundary with recommendations available only on the target. Reject an append that would exceed 8 MiB and confirm neither suggestions nor queue entries are consumed. Force a paused target load failure, retry it from the follower, and switch session or selection before an older load fails. Change speed with Varispeed on and off against targets with and without pitch support. These runtime cases remain unverified.
+## Opt-in network tests
 
 The opt-in `DeviceDiscoveryCpuMeasurementTest` opens real multicast sockets. Set `METROLIST_MEASURE_DISCOVERY=1` and `JAVA_TOOL_OPTIONS=-Djava.awt.headless=true`, then run `:shared:desktopTest --tests '*DeviceDiscoveryCpuMeasurementTest'`. It samples JVM thread CPU time once per second for 25 seconds with discovery off and again after five seconds of discovery. It then checks that two desktop controllers resolve each other's TXT records. This measures discovery and registration without the UI, server or playback.
 
 On a dual-stack LAN, set `METROLIST_TEST_IPV6_DISCOVERY=1` and run `:shared:desktopTest --tests '*DeviceDiscoveryIpv6InteropTest'` headless. This checks that a dual-stack controller and an IPv6-only peer resolve each other's IPv6 endpoints and TXT records through real multicast sockets.
 
-Linux measurements on one Ethernet interface with IPv4, ULA and link-local IPv6, using the same sampler before and after the fix:
-
-| Source | Discovery | mDNS instances | JVM threads | Thread CPU in 25 seconds | CPU, one core = 100% |
-| --- | --- | --- | --- | --- | --- |
-| `origin/main` at `36bb564b4` | Off | 0 | 9 | 6 ms | 0.0271% |
-| `origin/main` at `36bb564b4` | On | 3 | 23 | 34,705 ms | 138.7905% |
-| Fixed | Off | 0 | 9 | 7 ms | 0.0286% |
-| Fixed | On | 2 | 19 | 6 ms | 0.0243% |
-
-Fallback TXT lookups during startup and measurement fell from 127,294 to 2, one per address family. Before the fix, most CPU time came from JmDNS callbacks and the TXT-fetch worker. A fallback lookup starts another resolver even when data is cached, as shown in [JmDNS's lookup path](https://github.com/jmdns/jmdns/blob/v3.6.5/src/main/java/javax/jmdns/impl/JmDNSImpl.java#L761-L776). Limiting concurrent requests alone did not stop callbacks from starting another lookup after the previous one finished.
-
-Windows and macOS idle CPU measurements remain unverified. The reporter will check the nightly Windows build.
+## Radio
 
 Explicit Radio requests start a fresh seed batch even when the seed is unchanged. Transferring an already populated Radio queue preserves its songs. Queue edits do not restart Radio.
 

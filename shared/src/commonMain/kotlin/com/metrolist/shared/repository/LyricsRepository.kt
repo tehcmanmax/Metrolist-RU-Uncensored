@@ -76,8 +76,7 @@ private val VIDEO_SPECIFIC_LYRICS_PROVIDERS =
     listOf(LyricsProvider.YOUTUBESUBTITLE, LyricsProvider.YOUTUBE, LyricsProvider.SIMPMUSIC, LyricsProvider.LIMUSIC)
 
 // Keep saved lyrics from retired providers available offline.
-private fun isRetiredLyricsProvider(provider: String): Boolean =
-    provider.equals("LyricsPlus", ignoreCase = true) || provider.equals("Zemer", ignoreCase = true)
+private fun isRetiredLyricsProvider(provider: String): Boolean = LyricsProvider.retiredProviderName(provider) != null
 
 private fun configuredLyricsProviders(): List<LyricsProvider> =
     LyricsProvider.preferredProvidersForFetch(
@@ -766,7 +765,8 @@ class LyricsRepository(
     ): LyricsProviderResult {
         if (result.provider == LyricsProvider.USER) {
             databaseDao?.restoreStashedUserLyrics(videoId)
-            return getUserLyrics(videoId)?.let(::userProviderResult) ?: result
+            val lyrics = getUserLyrics(videoId) ?: return result
+            return withContext(Dispatchers.Default) { userProviderResult(lyrics) }
         }
         // An explicit provider choice replaces the User fork; keep it so the User entry can restore it.
         databaseDao?.stashUserLyrics(videoId)
@@ -781,14 +781,16 @@ class LyricsRepository(
         return result
     }
 
-    private fun userProviderResult(lyrics: String): LyricsProviderResult =
-        LyricsProviderResult(
+    private fun userProviderResult(lyrics: String): LyricsProviderResult {
+        val entries = LyricsUtils.parseLyrics(lyrics)
+        return LyricsProviderResult(
             LyricsProvider.USER,
             USER_LYRICS_PROVIDER,
             lyrics,
-            lyricsTimingKind(LyricsUtils.parseLyrics(lyrics)),
-            preview = lyricsResultPreview(LyricsUtils.parseLyrics(lyrics)),
+            lyricsTimingKind(entries),
+            preview = lyricsResultPreview(entries),
         )
+    }
 
     suspend fun getLyricsOffset(videoId: String): Int = savedLyricsOffset(videoId)
 
@@ -959,7 +961,7 @@ class LyricsRepository(
         val userLyrics = getUserLyrics(videoId)
         val userEntries =
             if (userLyrics != null && entries.any { !it.translatedText.isNullOrBlank() || !it.backgroundTranslatedText.isNullOrBlank() }) {
-                LyricsUtils.parseLyrics(userLyrics)
+                withContext(Dispatchers.Default) { LyricsUtils.parseLyrics(userLyrics) }
             } else {
                 null
             }

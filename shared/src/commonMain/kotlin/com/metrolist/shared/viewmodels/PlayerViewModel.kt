@@ -64,11 +64,12 @@ import com.metrolist.shared.settings.MusicVideoQuality
 import com.metrolist.shared.settings.PlayerBackgroundStyle
 import com.metrolist.shared.settings.PlayerThumbnailStyle
 import com.metrolist.shared.settings.Settings
-import com.metrolist.shared.settings.YouTubeCanvasMode
 import com.metrolist.shared.settings.targetHeight
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.state.SongLikeState
 import com.metrolist.shared.state.SongMetadataState
+import com.metrolist.shared.ui.components.clearLiquidBackgroundArtCache
+import com.metrolist.shared.ui.player.clearFullscreenArtworkBleedCache
 import com.metrolist.shared.ui.theme.DefaultThemeColor
 import com.metrolist.shared.utils.Logger
 import com.metrolist.shared.utils.ShareUrls
@@ -147,14 +148,12 @@ interface PlayerPlatformServices {
 
     suspend fun cachedMusicVideoCanvas(
         songId: String,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
     ): PlayerViewModel.MusicVideoCanvas? = null
 
     suspend fun prepareMusicVideoCanvas(
         songId: String,
         canvas: PlayerViewModel.MusicVideoCanvas,
-        mode: YouTubeCanvasMode,
         quality: MusicVideoQuality,
         preload: Boolean,
     ): PlayerViewModel.MusicVideoCanvas = canvas
@@ -232,6 +231,8 @@ class PlayerViewModel(
         platform.onMemoryPressure {
             gradientColorsCache.clear()
             canvasPreloader.clear()
+            clearFullscreenArtworkBleedCache()
+            clearLiquidBackgroundArtCache()
         }
         combine(playerConnection.currentSong, SongMetadataState.revision) { song, _ ->
             song?.let(SongMetadataState::apply)
@@ -489,7 +490,6 @@ class PlayerViewModel(
                         Settings.shared.enableAnimatedCovers,
                         Settings.shared.canvasEnabledSources,
                         Settings.shared.musicVideoPlaybackEnabled,
-                        Settings.shared.youtubeCanvasMode,
                         Settings.shared.youtubeCanvasQuality,
                         Settings.shared.animatedCoverResolution,
                         Settings.shared.playerThumbnailStyle == PlayerThumbnailStyle.FULLSCREEN,
@@ -634,7 +634,7 @@ class PlayerViewModel(
                 }
             }.launchIn(viewModelScope)
 
-        snapshotFlow { Settings.shared.youtubeCanvasQuality to Settings.shared.youtubeCanvasMode }
+        snapshotFlow { Settings.shared.youtubeCanvasQuality }
             .distinctUntilChanged()
             .onEach {
                 val current = _uiState.value.currentSong ?: return@onEach
@@ -803,9 +803,8 @@ class PlayerViewModel(
             return null
         }
         val songId = song.id
-        val mode = Settings.shared.youtubeCanvasMode
         val quality = Settings.shared.youtubeCanvasQuality
-        val cached = if (refresh) null else withContext(Dispatchers.IO) { platform.cachedMusicVideoCanvas(songId, mode, quality) }
+        val cached = if (refresh) null else withContext(Dispatchers.IO) { platform.cachedMusicVideoCanvas(songId, quality) }
         if (cached != null) return cached
         val resolved =
             withContext(Dispatchers.IO) {
@@ -831,7 +830,6 @@ class PlayerViewModel(
                 mapOf(
                     "queueSongId" to songId,
                     "counterpartPositionMap" to (resolved.positionMap != null).toString(),
-                    "canvasMode" to mode.name,
                     "refresh" to refresh.toString(),
                     "preload" to preload.toString(),
                 ),
@@ -855,9 +853,8 @@ class PlayerViewModel(
                     songId,
                     MusicVideoCanvas(
                         resource,
-                        youtubeCanvasPlaybackClips(mode, resource),
+                        youtubeCanvasPlaybackClips(resource),
                     ),
-                    mode,
                     quality,
                     preload,
                 )
@@ -1132,8 +1129,19 @@ class PlayerViewModel(
         playerConnection.skipToPrevious()
     }
 
-    fun playQueueEntry(entryKey: Long) {
-        playerConnection.skipToQueueEntry(entryKey)
+    fun nextTrack() {
+        playerConnection.skipToNextTrack()
+    }
+
+    fun previousTrack() {
+        playerConnection.skipToPreviousTrack()
+    }
+
+    fun playQueueEntry(
+        entryKey: Long,
+        backward: Boolean = false,
+    ) {
+        playerConnection.skipToQueueEntry(entryKey, backward)
     }
 
     fun seekTo(
@@ -1388,13 +1396,15 @@ class PlayerViewModel(
     suspend fun prefetchLyrics(song: QueueItemUiModel) {
         try {
             lyricsFetchJob?.join()
-            lyricsRepository.getLyrics(
-                videoId = song.id,
-                title = song.title,
-                artist = song.artists,
-                duration = song.duration,
-                preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, song.title),
-            )
+            withContext(Dispatchers.Default) {
+                lyricsRepository.getLyrics(
+                    videoId = song.id,
+                    title = song.title,
+                    artist = song.artists,
+                    duration = song.duration,
+                    preferVideoProviders = isLiveLyricsVideo(song.musicVideoType, song.title),
+                )
+            }
         } catch (error: CancellationException) {
             throw error
         } catch (_: Exception) {
@@ -1730,14 +1740,16 @@ class PlayerViewModel(
                     if (isUserSelected) {
                         null
                     } else {
-                        lyricsRepository.getVideoSpecificLyrics(
-                            videoId = videoId,
-                            title = currentSong.title,
-                            artist = currentSong.artists.joinToString { it.name },
-                            duration = currentSong.duration,
-                            album = currentSong.album,
-                            skipCache = skipCache,
-                        )
+                        withContext(Dispatchers.Default) {
+                            lyricsRepository.getVideoSpecificLyrics(
+                                videoId = videoId,
+                                title = currentSong.title,
+                                artist = currentSong.artists.joinToString { it.name },
+                                duration = currentSong.duration,
+                                album = currentSong.album,
+                                skipCache = skipCache,
+                            )
+                        }
                     }
                 val videoLyricsDoc =
                     videoLyrics?.let { result ->

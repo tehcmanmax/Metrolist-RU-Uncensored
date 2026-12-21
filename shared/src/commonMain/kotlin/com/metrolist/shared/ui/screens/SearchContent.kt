@@ -125,8 +125,9 @@ import com.metrolist.shared.model.thumbnailAspectRatio
 import com.metrolist.shared.settings.ArtistNameAliases
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.displayName
+import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.settings.displayTitle
-import com.metrolist.shared.ui.components.AlbumPlayButton
+import com.metrolist.shared.ui.components.AiBadge
 import com.metrolist.shared.ui.components.AlertDialog
 import com.metrolist.shared.ui.components.ArtistSubtitle
 import com.metrolist.shared.ui.components.BlurredArtworkBackground
@@ -142,7 +143,7 @@ import com.metrolist.shared.ui.components.VideoShelf
 import com.metrolist.shared.ui.components.YTListItem
 import com.metrolist.shared.ui.components.focusOutline
 import com.metrolist.shared.ui.components.images.AsyncImage
-import com.metrolist.shared.ui.components.isHiddenByAiLabel
+import com.metrolist.shared.ui.components.isAiLabeled
 import com.metrolist.shared.ui.components.squareArtworkSlot
 import com.metrolist.shared.ui.components.visibleRecommendations
 import com.metrolist.shared.ui.icons.MetrolistIcons
@@ -159,7 +160,6 @@ import com.metrolist.shared.ui.navigation.widthBreakpoint
 import com.metrolist.shared.ui.theme.ComponentShapes
 import com.metrolist.shared.ui.theme.gridCellInset
 import com.metrolist.shared.ui.theme.gridCellShape
-import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.ui.tv.RequestTvFocus
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import com.metrolist.shared.ui.utils.DragScrollableColumn
@@ -241,6 +241,7 @@ fun SearchContent(
     onItemClick: (YTItem) -> Unit,
     onVideoItemClick: (YTItem) -> Unit = onItemClick,
     onItemLongClick: (YTItem) -> Unit,
+    onPlaylistPlay: (PlaylistItem) -> Unit,
     onSongSave: (SongItem) -> Unit,
     onHistoryItemClick: (String) -> Unit,
     onHistoryItemInsert: (String) -> Unit,
@@ -323,6 +324,7 @@ fun SearchContent(
                             onItemClick = if (uiState.selectedFilter == SearchFilter.VIDEO) onVideoItemClick else onItemClick,
                             onVideoItemClick = onVideoItemClick,
                             onItemLongClick = onItemLongClick,
+                            onPlaylistPlay = onPlaylistPlay,
                             onSongSave = onSongSave,
                             onLoadMore = onLoadMore,
                             onRetryLoadMore = onRetryLoadMore,
@@ -657,7 +659,6 @@ private fun RecentSearchItemCard(
     onLongClick: () -> Unit,
     isWide: Boolean = false,
 ) {
-    if (item.isHiddenByAiLabel()) return
     val cardSize = if (isWide) 180.dp else 130.dp
     val inset = gridCellInset()
     Column(
@@ -699,13 +700,20 @@ private fun RecentSearchItemCard(
             color = MaterialTheme.colorScheme.onSurface,
         )
         val subtitle = searchItemSubtitle(item, text)
-        if (subtitle.isNotEmpty()) {
-            FittingText(
-                text = subtitle,
-                compactText = if (item is SongItem) subtitle.withoutPlaybackCountLabel() else subtitle,
-                style = if (isWide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        val aiLabeled = item.isAiLabeled()
+        if (subtitle.isNotEmpty() || aiLabeled) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (aiLabeled) AiBadge(Modifier.padding(end = 4.dp))
+                if (subtitle.isNotEmpty()) {
+                    FittingText(
+                        text = subtitle,
+                        compactText = if (item is SongItem) subtitle.withoutPlaybackCountLabel() else subtitle,
+                        style = if (isWide) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
+            }
         }
     }
 }
@@ -799,6 +807,7 @@ private fun SearchSuggestionsList(
                             text = text,
                             shape = searchListItemShape(index, recommendedItems.size),
                             onClick = { onItemClick(item) },
+                            onLongClick = { onItemLongClick(item) },
                             onMenuClick = if (isDesktop && item is SongItem) ({ onItemLongClick(item) }) else null,
                         )
                     }
@@ -885,6 +894,7 @@ private fun SearchSuggestionRow(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SearchRecommendationRow(
     item: YTItem,
@@ -892,9 +902,10 @@ private fun SearchRecommendationRow(
     text: SearchContentText,
     shape: RoundedCornerShape,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     onMenuClick: (() -> Unit)?,
 ) {
-    if (item.isHiddenByAiLabel()) return
+    if (item.isAiLabeled()) return
     val artworkShape =
         when (item) {
             is ArtistItem -> artistArtworkShape(item.id)
@@ -913,7 +924,7 @@ private fun SearchRecommendationRow(
                     .fillMaxWidth()
                     .heightIn(min = 72.dp)
                     .onSecondaryClick(onMenuClick)
-                    .clickable(onClick = onClick)
+                    .combinedClickable(onClick = onClick, onLongClick = onLongClick)
                     .padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -1001,6 +1012,7 @@ private fun SearchResultsList(
     onItemClick: (YTItem) -> Unit,
     onVideoItemClick: (YTItem) -> Unit = onItemClick,
     onItemLongClick: (YTItem) -> Unit,
+    onPlaylistPlay: (PlaylistItem) -> Unit,
     onSongSave: (SongItem) -> Unit,
     onLoadMore: () -> Unit,
     onRetryLoadMore: () -> Unit,
@@ -1152,6 +1164,7 @@ private fun SearchResultsList(
                                 onItemClick = onItemClick,
                                 onVideoItemClick = onVideoItemClick,
                                 onItemLongClick = onItemLongClick,
+                                onPlaylistPlay = onPlaylistPlay,
                                 onSongSave = onSongSave,
                                 currentSongId = currentSongId,
                                 isPlaying = isPlaying,
@@ -1202,6 +1215,7 @@ private fun SearchResultsList(
                                         onItemClick = onItemClick,
                                         onVideoItemClick = onVideoItemClick,
                                         onItemLongClick = onItemLongClick,
+                                        onPlaylistPlay = onPlaylistPlay,
                                         onSongSave = onSongSave,
                                         currentSongId = currentSongId,
                                         isPlaying = isPlaying,
@@ -1236,6 +1250,7 @@ private fun TopResultCard(
     text: SearchContentText,
     onItemClick: (YTItem) -> Unit,
     onItemLongClick: (YTItem) -> Unit,
+    onPlaylistPlay: (PlaylistItem) -> Unit,
     onSongSave: (SongItem) -> Unit,
     currentSongId: String?,
     isPlaying: Boolean,
@@ -1247,9 +1262,15 @@ private fun TopResultCard(
     isWide: Boolean = false,
     onAlbumPlay: (() -> Unit)? = null,
 ) {
-    if (mainItem.isHiddenByAiLabel()) return
     val podcastActions = if (mainItem is PodcastItem) rememberPodcastSearchActions(mainItem) else null
-    val onPlay = podcastActions?.play ?: onAlbumPlay?.takeIf { mainItem is AlbumItem } ?: { onItemClick(mainItem) }
+    val onPlay: () -> Unit = {
+        when {
+            mainItem is PlaylistItem -> onPlaylistPlay(mainItem)
+            mainItem is AlbumItem && onAlbumPlay != null -> onAlbumPlay()
+            podcastActions != null -> podcastActions.play()
+            else -> onItemClick(mainItem)
+        }
+    }
     val onSave =
         podcastActions?.save ?: {
             if (mainItem is SongItem) {
@@ -1315,7 +1336,7 @@ private fun TopResultCard(
                                 Modifier
                                     .weight(0.45f)
                                     .fillMaxHeight()
-                                    .clip(RoundedCornerShape(uiEnhanced(6.dp, 12.dp)))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .clickable {
                                         CollectionPreviews.record(mainItem)
                                         onItemClick(mainItem)
@@ -1560,7 +1581,7 @@ private fun TopResultCard(
                                         modifier =
                                             Modifier
                                                 .size(if (isWide) 120.dp else 80.dp)
-                                                .clip(RoundedCornerShape(uiEnhanced(6.dp, 12.dp)))
+                                                .clip(RoundedCornerShape(12.dp))
                                                 .background(MaterialTheme.colorScheme.secondaryContainer),
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -1572,16 +1593,6 @@ private fun TopResultCard(
                                                 modifier = Modifier.fillMaxSize(),
                                                 contentScale = ContentScale.Crop,
                                             )
-                                        }
-                                        if (mainItem is SongItem) {
-                                            SongThumbnailPlayingIndicator(
-                                                isActive = mainItem.id == currentSongId && !Settings.shared.uiEnhancements,
-                                                isPlaying = isPlaying,
-                                                shape = RoundedCornerShape(6.dp),
-                                            )
-                                        }
-                                        if (mainItem is AlbumItem && onAlbumPlay != null) {
-                                            AlbumPlayButton(visible = true, onClick = onAlbumPlay)
                                         }
                                     }
                                     Spacer(Modifier.width(if (isWide) 24.dp else 16.dp))
@@ -1608,6 +1619,7 @@ private fun TopResultCard(
                                             val subtitleColor = MaterialTheme.colorScheme.onSurfaceVariant
 
                                             if (mainItem is SongItem) {
+                                                if (mainItem.isAiLabeled()) AiBadge(Modifier.padding(end = 4.dp))
                                                 if (mainItem.isExplicit) {
                                                     Icon(
                                                         imageVector = SongStatusIcons.Explicit,
@@ -1807,7 +1819,6 @@ private fun TopResultItem(
     onArtistClick: ((String) -> Unit)? = null,
     clickableMetadata: Boolean = true,
 ) {
-    if (item.isHiddenByAiLabel()) return
     val isCurrentSong = item is SongItem && item.id == currentSongId
 
     Row(
@@ -1825,7 +1836,7 @@ private fun TopResultItem(
             modifier =
                 Modifier
                     .squareArtworkSlot(56.dp, item.thumbnailAspectRatio)
-                    .clip(RoundedCornerShape(uiEnhanced(6.dp, 12.dp)))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(MaterialTheme.colorScheme.secondaryContainer),
             contentAlignment = Alignment.Center,
         ) {
@@ -1866,6 +1877,7 @@ private fun TopResultItem(
             )
 
             Row(verticalAlignment = Alignment.CenterVertically) {
+                if (item.isAiLabeled()) AiBadge(Modifier.padding(end = 4.dp))
                 if (item is SongItem && item.isExplicit) {
                     Icon(
                         imageVector = SongStatusIcons.Explicit,
@@ -1943,6 +1955,7 @@ private fun SearchResultGroup(
     onItemClick: (YTItem) -> Unit,
     onVideoItemClick: (YTItem) -> Unit = onItemClick,
     onItemLongClick: (YTItem) -> Unit,
+    onPlaylistPlay: (PlaylistItem) -> Unit,
     onSongSave: (SongItem) -> Unit,
     currentSongId: String?,
     isPlaying: Boolean,
@@ -1987,6 +2000,7 @@ private fun SearchResultGroup(
                 text = text,
                 onItemClick = onItemClick,
                 onItemLongClick = onItemLongClick,
+                onPlaylistPlay = onPlaylistPlay,
                 onSongSave = onSongSave,
                 currentSongId = currentSongId,
                 isPlaying = isPlaying,
@@ -2208,7 +2222,7 @@ private fun searchItemSubtitle(
     when (item) {
         is SongItem -> {
             listOfNotNull(
-                item.artists.joinToString(", ") { it.displayName }.takeIf { it.isNotBlank() },
+                item.artists.displayNames().takeIf { it.isNotBlank() },
                 item.duration?.let { formatDuration(it * 1000) },
                 item.playCountText,
             ).joinToString(" ·\u00a0")
@@ -2216,7 +2230,7 @@ private fun searchItemSubtitle(
 
         is AlbumItem -> {
             listOfNotNull(
-                item.artists.joinToString(", ") { it.displayName }.takeIf { it.isNotBlank() },
+                item.artists.displayNames().takeIf { it.isNotBlank() },
                 item.year,
             ).joinToString(" ·\u00a0")
         }

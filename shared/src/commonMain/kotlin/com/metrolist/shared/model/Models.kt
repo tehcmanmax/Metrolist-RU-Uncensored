@@ -61,6 +61,8 @@ data class SongItem(
     val playbackProgressPercent: Int? = null,
     override val isUnavailable: Boolean = false,
     val downloadedAt: Long? = null,
+    // Only the local queue snapshot persists playback origin. It stays out of shared song payloads.
+    @Transient val queuePlaylistId: String? = null,
 ) : YTItem()
 
 val SongItem.artworkExplicitness: Boolean?
@@ -206,8 +208,14 @@ data class EpisodeItem(
     val durationText: String? = null,
     val playbackProgressPercent: Int? = null,
     val playbackPositionMs: Long? = null,
+    val markPlayedToken: String? = null,
+    val markUnplayedToken: String? = null,
+    val markedPlayed: Boolean = false,
     override val isUnavailable: Boolean = false,
-) : YTItem()
+) : YTItem() {
+    val isPlayed: Boolean
+        get() = markedPlayed || (playbackProgressPercent != null && playbackProgressPercent >= 100)
+}
 
 fun YTItem.isAvailableOffline(cachedSongIds: Set<String>): Boolean =
     when (this) {
@@ -236,6 +244,21 @@ fun EpisodeItem.toSongItem(podcastTitle: String? = null): SongItem =
         playbackPositionMs = playbackPositionMs,
         playbackProgressPercent = playbackProgressPercent,
         isUnavailable = isUnavailable,
+    )
+
+/** Apply only played-state fields so a concurrent save/update is not overwritten. */
+fun EpisodeItem.withPlayedUpdate(update: EpisodeItem): EpisodeItem =
+    copy(
+        markedPlayed = update.markedPlayed,
+        playbackProgressPercent = update.playbackProgressPercent,
+        playbackPositionMs = update.playbackPositionMs,
+    )
+
+/** Apply only saved-state fields so a concurrent played update is not overwritten. */
+fun EpisodeItem.withSavedUpdate(update: EpisodeItem): EpisodeItem =
+    copy(
+        saved = update.saved,
+        playlistSetVideoId = update.playlistSetVideoId,
     )
 
 @Immutable
@@ -369,6 +392,8 @@ data class BrowsePageData(
     val title: String? = null,
     val sections: List<HomeSection> = emptyList(),
     val continuation: String? = null,
+    /** Visitor that served the page. Some continuation tokens only resolve for that visitor. */
+    val visitorData: String? = null,
 )
 
 @Serializable
@@ -428,9 +453,16 @@ fun List<YTItem>.filterEpisodeSearchResults(filter: SearchFilter): List<YTItem> 
     }
 
 @Serializable
+data class SearchContinuation(
+    val token: String,
+    val authenticated: Boolean,
+    @Transient internal val visitorData: String? = null,
+)
+
+@Serializable
 data class SearchResultPage(
     val items: List<YTItem>,
-    val continuation: String? = null,
+    val continuation: SearchContinuation? = null,
     val onlineSearchFailed: Boolean = false,
     @Transient val onlineSearchError: YouTubeRequestError? = null,
 )
@@ -545,11 +577,18 @@ enum class LyricsProvider {
         val userConfigurable: List<LyricsProvider> =
             listOf(LYPRIO, BETTERLYRICS, LRCRED, UNISON, LRCLIB, KUGOU, PAXSENIX, LIMUSIC)
 
+        // Removed providers, as named in stored settings and saved lyrics.
+        private const val RETIRED_LYRICSPLUS = "LYRICSPLUS"
+        private const val RETIRED_VIDEO_ID_LYRICS = "ZEMER"
+        private val retiredProviderNames = listOf(RETIRED_LYRICSPLUS, RETIRED_VIDEO_ID_LYRICS)
+
+        internal fun retiredProviderName(token: String): String? = retiredProviderNames.find { it.equals(token.trim(), ignoreCase = true) }
+
         private val legacyDefaultUserOrders =
             listOf(
-                listOf("LYRICSPLUS", "BETTERLYRICS", "LRCLIB", "KUGOU"),
-                listOf("BETTERLYRICS", "UNISON", "LRCLIB", "KUGOU", "PAXSENIX", "LYRICSPLUS", "ZEMER"),
-                listOf("LYPRIO", "BETTERLYRICS", "UNISON", "LRCLIB", "KUGOU", "PAXSENIX", "LYRICSPLUS", "ZEMER"),
+                listOf(RETIRED_LYRICSPLUS, "BETTERLYRICS", "LRCLIB", "KUGOU"),
+                listOf("BETTERLYRICS", "UNISON", "LRCLIB", "KUGOU", "PAXSENIX") + retiredProviderNames,
+                listOf("LYPRIO", "BETTERLYRICS", "UNISON", "LRCLIB", "KUGOU", "PAXSENIX") + retiredProviderNames,
             )
 
         val afterUserLyricsFallbacks: List<LyricsProvider> = listOf(YOUTUBESUBTITLE, YOUTUBE)
@@ -614,12 +653,9 @@ enum class LyricsProvider {
             csv: String,
             parsed: List<LyricsProvider>,
         ): Boolean =
-            csv.split(",").mapNotNull {
-                when (val token = it.trim()) {
-                    "LyricsPlus", "LYRICSPLUS" -> "LYRICSPLUS"
-                    "Zemer", "ZEMER" -> "ZEMER"
-                    else -> parseTokenFromSettings(token)?.takeIf { provider -> provider in parsed }?.name
-                }
+            csv.split(",").mapNotNull { token ->
+                retiredProviderName(token)
+                    ?: parseTokenFromSettings(token)?.takeIf { provider -> provider in parsed }?.name
             } in legacyDefaultUserOrders
 
         fun preferredProvidersForFetch(

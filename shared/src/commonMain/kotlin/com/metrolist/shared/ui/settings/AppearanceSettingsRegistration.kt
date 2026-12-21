@@ -32,14 +32,12 @@ import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.SliderStyle
 import com.metrolist.shared.settings.ThemeMode
 import com.metrolist.shared.settings.ThemePaletteStyle
-import com.metrolist.shared.settings.YouTubeCanvasMode
 import com.metrolist.shared.settings.desktopDefaultOpenTab
 import com.metrolist.shared.settings.desktopDefaultOpenTabs
 import com.metrolist.shared.settings.isDesktopMac
 import com.metrolist.shared.settings.normalizeDefaultOpenTab
 import com.metrolist.shared.settings.updateDefaultOpenTab
 import com.metrolist.shared.ui.icons.MetrolistIcons
-import com.metrolist.shared.ui.sound.playMetroHonk
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.roundToInt
 
@@ -102,7 +100,9 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
             }
             val appIconChoices = host.hostChoices[SettingsHostChoice.APP_ICON].orEmpty()
             if (appIconChoices.isNotEmpty()) {
-                val selectedIconLabel = appIconChoices.firstOrNull { it.id == settings.appIcon }?.label
+                val selectedIconLabel =
+                    host.hostChoiceLabels[SettingsHostChoice.APP_ICON]
+                        ?: appIconChoices.firstOrNull { it.id == settings.appIcon }?.label
                 val onAppIconClick = host.onAppIconClick
                 if (onAppIconClick != null) {
                     action(
@@ -139,12 +139,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                 checked = settings.materialYouEnabled,
                 enabled = !matugenActive,
             ) { settings.materialYouEnabled = it }
-            switch(
-                id = "uiEnhancements",
-                title = stringResource(Res.string.ui_enhancements),
-                description = stringResource(Res.string.ui_enhancements_description),
-                checked = settings.uiEnhancements,
-            ) { settings.uiEnhancements = it }
             if (!settings.materialYouEnabled && !matugenActive) {
                 custom(
                     id = "themeColor",
@@ -433,16 +427,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                     enabled = settings.musicVideoPlaybackEnabled,
                     checked = settings.playVideosInMiniPlayer,
                 ) { settings.playVideosInMiniPlayer = it }
-                inlineSlider(
-                    id = "swipeSensitivity",
-                    title = stringResource(Res.string.appearance_mini_player_swipe_sensitivity),
-                    valueLabel = "${settings.swipeSensitivity.roundToInt()}${stringResource(Res.string.percent_symbol)}",
-                    value = settings.swipeSensitivity,
-                    defaultValue = settings.defaultValue(settings::swipeSensitivity),
-                    range = 0f..100f,
-                    steps = 99,
-                    description = stringResource(Res.string.settings_swipe_sensitivity_summary),
-                ) { settings.swipeSensitivity = it }
             }
             group("tabs", stringResource(Res.string.appearance_navigation_tabs)) {
                 switch(
@@ -567,6 +551,17 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
         }
         if (host.platform != SettingsPlatform.DESKTOP) {
             group("gestures", stringResource(Res.string.song_gestures)) {
+                // Applies to both the player artwork swipe and the mini player swipe.
+                inlineSlider(
+                    id = "swipeSensitivity",
+                    title = stringResource(Res.string.appearance_mini_player_swipe_sensitivity),
+                    valueLabel = "${settings.swipeSensitivity.roundToInt()}${stringResource(Res.string.percent_symbol)}",
+                    value = settings.swipeSensitivity,
+                    defaultValue = settings.defaultValue(settings::swipeSensitivity),
+                    range = 0f..100f,
+                    steps = 99,
+                    description = stringResource(Res.string.settings_swipe_sensitivity_summary),
+                ) { settings.swipeSensitivity = it }
                 switch(
                     id = "swipeThumbnail",
                     title = stringResource(Res.string.appearance_enable_swipe_to_change_track),
@@ -743,11 +738,13 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         checked = settings.immersivePlayer,
                     ) { settings.immersivePlayer = it }
                 }
-                switch(
-                    id = "roundedPlayButton",
-                    title = stringResource(Res.string.use_rounded_rect_play_button),
-                    checked = settings.useRoundedRectPlayButton,
-                ) { settings.useRoundedRectPlayButton = it }
+                if (selectedPlayerType == PlayerType.MODERN) {
+                    switch(
+                        id = "roundedPlayButton",
+                        title = stringResource(Res.string.use_rounded_rect_play_button),
+                        checked = settings.useRoundedRectPlayButton,
+                    ) { settings.useRoundedRectPlayButton = it }
+                }
                 switch(
                     id = "monochromePlayerControls",
                     title = stringResource(Res.string.monochrome_player_controls),
@@ -793,9 +790,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                             else -> SliderStyle.valueOf(selected)
                         }
                     settings.sliderStyle = newStyle
-                    if (newStyle == SliderStyle.METRO) {
-                        playMetroHonk()
-                    }
                 }
                 inlineSlider(
                     id = "sliderThickness",
@@ -815,7 +809,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         checked = selectedSliderStyle == SliderStyle.METRO,
                     ) { enabled ->
                         settings.sliderStyle = if (enabled) SliderStyle.METRO else SliderStyle.DEFAULT
-                        if (enabled) playMetroHonk()
                     }
                 }
             }
@@ -933,11 +926,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                                 },
                             )
                         }
-                    val canvasModeChoices =
-                        listOf(
-                            SettingsChoice(YouTubeCanvasMode.SHORT_CLIPS.name, stringResource(Res.string.youtube_canvas_mode_short_clips)),
-                            SettingsChoice(YouTubeCanvasMode.FULL_VIDEO.name, stringResource(Res.string.youtube_canvas_mode_full_video)),
-                        )
                     choice(
                         id = "youtubeCanvasQuality",
                         title = stringResource(Res.string.youtube_canvas_quality),
@@ -946,14 +934,6 @@ internal fun SettingsUiRegistryBuilder.registerAppearanceSettings(host: SharedSe
                         choices = canvasQualityChoices,
                         selectedChoiceId = settings.youtubeCanvasQuality.name,
                     ) { settings.youtubeCanvasQuality = MusicVideoQuality.valueOf(it) }
-                    choice(
-                        id = "youtubeCanvasMode",
-                        title = stringResource(Res.string.youtube_canvas_mode),
-                        valueLabel = canvasModeChoices.first { it.id == settings.youtubeCanvasMode.name }.label,
-                        choices = canvasModeChoices,
-                        selectedChoiceId = settings.youtubeCanvasMode.name,
-                        description = stringResource(Res.string.settings_canvas_playback_summary),
-                    ) { settings.youtubeCanvasMode = YouTubeCanvasMode.valueOf(it) }
                 }
             }
         }

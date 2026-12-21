@@ -66,7 +66,9 @@ import com.metrolist.shared.model.isPodcast
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.model.moveSelection
 import com.metrolist.shared.model.previewThumbnailUrl
+import com.metrolist.shared.playback.CACHED_AUDIO_PROFILE_ID
 import com.metrolist.shared.playback.DESKTOP_PRELOAD_MIN_POSITION_MS
+import com.metrolist.shared.playback.IncompleteCachedAudioException
 import com.metrolist.shared.playback.MusicPlayer
 import com.metrolist.shared.playback.MusicQueue
 import com.metrolist.shared.playback.MusicQueueSnapshot
@@ -99,6 +101,7 @@ import com.metrolist.shared.playback.shouldPlayAfterSongChange
 import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
 import com.metrolist.shared.playback.songsShareAlbum
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
+import com.metrolist.shared.playlist.PlaylistSave
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.ResumeOnOpenMode
@@ -592,6 +595,10 @@ object PlayerState {
 
     private val deviceConnectPlayback =
         object : DeviceConnectPlaybackPort {
+            override fun onRemoteSelection() {
+                reserveExplicitPlaybackGeneration()
+            }
+
             override fun onExplicitRadioRequest() {
                 explicitRadioRequestGeneration++
                 pendingExplicitRadioRequest = true
@@ -836,11 +843,13 @@ object PlayerState {
 
     private suspend fun <T> withTrackedPlaybackTransition(
         generation: Long,
+        keepPendingReplay: () -> Boolean,
         block: suspend () -> T,
     ): T =
         try {
             withContext(Dispatchers.IO) { block() }
         } finally {
+            if (!keepPendingReplay()) history.cancelReplay(generation)
             scope.launch {
                 if (isCurrentPlaybackTransition(generation)) {
                     isPlaybackResolving = false
@@ -1818,6 +1827,8 @@ object PlayerState {
                             currentTrack ?: return@collect
                         }
                 val videoId = track.id
+                val incompleteCachedAudio = failure.cause is IncompleteCachedAudioException
+                if (incompleteCachedAudio) withContext(Dispatchers.IO) { SongCacheManager.discardCachedSong(videoId) }
                 if (!PlaybackRecoveryPolicy.canRecover(failure)) {
                     reportPlayerError(failure.message, failure.cause, failure)
                     handleTerminalPlaybackFailure(failure.category)
@@ -1838,7 +1849,8 @@ object PlayerState {
                 var category =
                     failure.category.takeUnless { it == PlaybackFailureCategory.UNKNOWN }
                         ?: PlaybackFailureClassifier.fromThrowable(recoveryError)
-                val excludedProfiles = mutableSetOf<String>()
+                // Any exclusion resolves remote-only, so recovery never reopens a cached file that could not be deleted yet.
+                val excludedProfiles = if (incompleteCachedAudio) mutableSetOf(CACHED_AUDIO_PROFILE_ID) else mutableSetOf()
                 var budget =
                     (player.recoveryBudget ?: PlaybackRecoveryBudget.starting(System.nanoTime() / 1_000_000L))
                         .forPlaybackFailure(failure.playbackPositionMs, System.nanoTime() / 1_000_000L, category)
@@ -2903,7 +2915,7 @@ object PlayerState {
         shuffleEnabled = retainShuffle
         if (retainShuffle) {
             queue.toggleShuffle(
-                preserveHistory = shuffleModeEnabled != true,
+                preserveHistory = false,
                 legacyShuffle = Settings.shared.useLegacyShuffle,
             )
         }
@@ -2990,7 +3002,14 @@ object PlayerState {
         }
         if (needsTrackLoad) {
             syncSession.setReady(false)
-            val loaded = playTrackInternalSuspend(track, emptyList(), startPaused = true, shouldCommit = shouldCommit)
+            val loaded =
+                playTrackInternalSuspend(
+                    track,
+                    emptyList(),
+                    startPaused = true,
+                    resumeCurrent = !trackChanged,
+                    shouldCommit = shouldCommit,
+                )
             if (!shouldCommit()) return@withContext
             syncSession.setReady(loaded)
             if (!loaded) return@withContext
@@ -3296,11 +3315,19 @@ object PlayerState {
     fun playQueueOccurrence(
         key: Long,
         startPlayingOverride: Boolean? = null,
+        requireActiveSession: Boolean = false,
     ) {
         val state = queue.state.value
         val index = state.entries.indexOfFirst { it.key == key }
         val entry = state.entries.getOrNull(index) ?: return
-        playTrack(entry.song, queue.items.value, startIndex = index, queueEntryKey = key, startPlayingOverride = startPlayingOverride)
+        playTrack(
+            entry.song,
+            queue.items.value,
+            startIndex = index,
+            queueEntryKey = key,
+            startPlayingOverride = startPlayingOverride,
+            requireActiveSession = requireActiveSession,
+        )
     }
 
     private fun localSongChangeStartsPlayback(): Boolean =
@@ -3340,6 +3367,7 @@ object PlayerState {
         startPlayingOverride: Boolean? = null,
         advanceGeneration: Boolean = true,
         expectedReplacementGeneration: Long? = null,
+        requireActiveSession: Boolean = false,
     ) {
         if (expectedReplacementGeneration != null &&
             playbackReplacementGeneration != expectedReplacementGeneration
@@ -3358,6 +3386,7 @@ object PlayerState {
                 startIndex = playableStartIndex,
                 queueEntryKey = queueEntryKey,
                 startPlayingOverride = startPlayingOverride,
+                requireActiveSession = requireActiveSession,
                 advanceGeneration = advanceGeneration,
                 expectedReplacementGeneration = expectedReplacementGeneration,
             )
@@ -3376,11 +3405,11 @@ object PlayerState {
                     songs = songs,
                     index = startIndex ?: index,
                     finite = list != null,
-                    enabled = shuffleModeEnabled,
-                    preserveHistory =
-                        shuffleModeEnabled != true,
+                    enabled = shuffleModeEnabled ?: (Settings.shared.persistentShuffleAcrossQueues && shuffleEnabled),
+                    preserveHistory = false,
                 ),
                 expectedQueue = queue.snapshots.value,
+                requireActiveSession = requireActiveSession,
             )
         ) {
             return
@@ -3583,6 +3612,7 @@ object PlayerState {
         startIndex: Int? = null,
         queueEntryKey: Long? = null,
         expectedReplacementGeneration: Long? = null,
+        resumeCurrent: Boolean = false,
     ) {
         clearPendingResumePrompt()
         cancelCrossfadeForManualAction()
@@ -3635,17 +3665,33 @@ object PlayerState {
                         ?: podcastResumePosition(playableTrack)
                 if (!isCurrentPlaybackTransition(generation) || !isAllowedByReplacement()) return@launch
                 pendingResumePosition = resumePosition?.let { playableTrack.id to it }
+                val isReplay = history.selectPlayback(playableTrack.id, generation, resumeCurrent)
+                if (isReplay) {
+                    coroutineContext[Job]?.invokeOnCompletion { cause ->
+                        if (cause != null || !isAllowedByReplacement()) history.cancelReplay(generation)
+                    }
+                }
                 if (playCastTrack(
                         playableTrack,
                         generation,
                         !startPaused,
                         resumePosition ?: 0L,
                         canCommit = ::isAllowedByReplacement,
+                        onLoaded = { if (isReplay) finalizeHistory(nextSong = playableTrack, replayGeneration = generation) },
                     )
                 ) {
+                    history.cancelReplay(generation)
                     return@launch
                 }
-                val preparePaused = startPaused || resumePosition != null
+
+                suspend fun commitPlaybackHistory(song: SongItem): Boolean {
+                    if (!isCurrentPlaybackTransition(generation) || !isAllowedByReplacement()) return false
+                    if (!isReplay) return true
+                    finalizeHistory(nextSong = song, replayGeneration = generation)
+                    return isCurrentPlaybackTransition(generation) && isAllowedByReplacement()
+                }
+
+                fun preparePaused() = resumePosition != null || !playbackTransitions.playbackIntent(desiredPlayback.value)
                 val forcedClientId = forcedPlaybackClientId()
                 val localResource =
                     withContext(Dispatchers.IO) {
@@ -3678,11 +3724,11 @@ object PlayerState {
                     if (!isCurrentPlaybackTransition(generation) || !isAllowedByReplacement()) return@launch
                     val played =
                         withContext(Dispatchers.IO) {
-                            player.playPending(playableTrack, localResource, pendingTransitionId, preparePaused) {
+                            player.playPending(playableTrack, localResource, pendingTransitionId, preparePaused()) {
                                 isCurrentPlaybackTransition(generation) && isAllowedByReplacement()
                             }
                         }
-                    if (played && isCurrentPlaybackTransition(generation) && isAllowedByReplacement()) {
+                    if (played && commitPlaybackHistory(playableTrack)) {
                         attachBackgroundVideoResource(playableTrack, generation)
                         Logger.i("PlayerState", "Started local playback")
                     } else if (!played && isCurrentPlaybackTransition(generation)) {
@@ -3692,11 +3738,11 @@ object PlayerState {
                     if (!isCurrentPlaybackTransition(generation) || !isAllowedByReplacement()) return@launch
                     val played =
                         withContext(Dispatchers.IO) {
-                            player.playPending(playableTrack, cachedResource, pendingTransitionId, preparePaused) {
+                            player.playPending(playableTrack, cachedResource, pendingTransitionId, preparePaused()) {
                                 isCurrentPlaybackTransition(generation) && isAllowedByReplacement()
                             }
                         }
-                    if (played && isCurrentPlaybackTransition(generation) && isAllowedByReplacement()) {
+                    if (played && commitPlaybackHistory(playableTrack)) {
                         attachBackgroundVideoResource(playableTrack, generation)
                         Logger.i("PlayerState", "Started cached playback")
                     } else if (!played && isCurrentPlaybackTransition(generation)) {
@@ -3722,11 +3768,11 @@ object PlayerState {
                         if (!isCurrentPlaybackTransition(generation) || !isAllowedByReplacement()) return@launch
                         val played =
                             withContext(Dispatchers.IO) {
-                                player.playPending(liveTrack, resource, pendingTransitionId, preparePaused) {
+                                player.playPending(liveTrack, resource, pendingTransitionId, preparePaused()) {
                                     isCurrentPlaybackTransition(generation) && isAllowedByReplacement()
                                 }
                             }
-                        if (played && isCurrentPlaybackTransition(generation) && isAllowedByReplacement()) {
+                        if (played && commitPlaybackHistory(liveTrack)) {
                             onTrackPlaybackStarted(liveTrack, resource, generation)
                             Logger.i("PlayerState", "Started playback")
                         }
@@ -3763,15 +3809,20 @@ object PlayerState {
         list: List<SongItem>? = null,
         startIndex: Int? = null,
         startPaused: Boolean = false,
+        resumeCurrent: Boolean = false,
+        onSelection: (Long) -> Unit = {},
         shouldCommit: () -> Boolean = { true },
     ): Boolean {
-        if (!shouldCommit()) return false
-        val generation = withContext(Dispatchers.Main) { beginPlaybackTransition(allowAutomaticCache = false) }
+        val generation =
+            withContext(Dispatchers.Main) {
+                if (!shouldCommit()) return@withContext null
+                beginPlaybackTransition(allowAutomaticCache = false).also(onSelection)
+            } ?: return false
 
         val loadContext = currentCoroutineContext()
 
         fun isCurrent(): Boolean = loadContext.isActive && shouldCommit() && isCurrentPlaybackTransition(generation)
-        return withTrackedPlaybackTransition(generation) {
+        return withTrackedPlaybackTransition(generation, keepPendingReplay = { list?.isEmpty() == true && isCurrent() }) {
             val stagedQueue =
                 withContext(Dispatchers.Main) {
                     if (!isCurrent()) return@withContext null
@@ -3809,9 +3860,10 @@ object PlayerState {
                     null
                 }
             if (!isCurrent()) return@withTrackedPlaybackTransition false
-            val pendingTransitionId =
+            val (isReplay, pendingTransitionId) =
                 withContext(Dispatchers.Main) {
                     if (!isCurrent()) return@withContext null
+                    val isReplay = history.selectPlayback(playableTrack.id, generation, resumeCurrent)
                     val pendingTransitionId = if (stagedQueue == null) player.beginPendingPlayback(playableTrack) else null
                     if (pendingTransitionId != null) {
                         if (currentTrack?.id != playableTrack.id || history.currentSongId != playableTrack.id) {
@@ -3826,8 +3878,8 @@ object PlayerState {
                         markVideoUnavailable()
                     }
                     video.setResolving(true)
-                    pendingTransitionId
-                }
+                    isReplay to pendingTransitionId
+                } ?: return@withTrackedPlaybackTransition false
             if (!isCurrent()) return@withTrackedPlaybackTransition false
 
             suspend fun prepareTrack(
@@ -3904,7 +3956,8 @@ object PlayerState {
             withContext(Dispatchers.Main) {
                 if (!isCurrent() || currentTrack?.id != playableTrack.id) return@withContext false
                 if (stagedQueue != null) replaceQueue(stagedQueue.items.value, stagedQueue.currentIndex.value)
-                true
+                if (isReplay) finalizeHistory(nextSong = playableTrack, replayGeneration = generation)
+                isCurrent()
             }
         }
     }
@@ -4843,7 +4896,7 @@ object PlayerState {
             recommendationHistory.select(
                 firstPage = firstPage,
                 classic = classic,
-                filter = { songs -> songs.filter { it.id != seedId && !isSongBlocked(it) } },
+                filter = { songs -> songs.filter { it.id != seedId && !it.isUnavailable && !BlockedContent.isHiddenFromFeeds(it) } },
                 isCurrent = { isCurrentPlaybackTransition(generation) },
                 loadMore = { repository.continueRadioQueue(it) },
             ) ?: return null
@@ -4858,7 +4911,7 @@ object PlayerState {
         initialRecommendationsGeneration = null
         if (bootstrap == null) return false
         radio.acceptBootstrap(bootstrap)
-        val blocked = BlockedContent.snapshot()
+        val blocked = BlockedContent.feedSnapshot()
         val existing = queue.items.value.mapTo(mutableSetOf()) { it.id }
         val additions = bootstrap.page.songs.filter { !it.isUnavailable && !blocked.isBlocked(it) && existing.add(it.id) }
         if (additions.isEmpty()) return false
@@ -5042,21 +5095,14 @@ object PlayerState {
         signedIn: Boolean,
     ) = library.fetchUserPlaylists(songs, signedIn)
 
-    fun addToPlaylist(
-        playlistId: String,
-        songs: List<SongItem>,
-        onResult: (Result<Unit>) -> Unit,
-    ) = library.addToPlaylist(playlistId, songs, onResult)
+    fun newPlaylistSave() = PlaylistSave(database)
 
-    fun addToPlaylists(
+    fun removeFromPlaylists(
         playlistIds: List<String>,
-        songs: List<SongItem>,
-        onPlaylistAdded: (String) -> Unit,
+        song: SongItem,
+        onPlaylistRemoved: (String) -> Unit,
         onResult: (String?, Result<Unit>) -> Unit,
-    ) = library.addToPlaylists(playlistIds, songs, onPlaylistAdded, onResult)
-
-    val playlistAddCompleted get() = library.playlistAddCompleted
-    val playlistAddTotal get() = library.playlistAddTotal
+    ) = library.removeFromPlaylists(playlistIds, song, onPlaylistRemoved, onResult)
 
     fun cancelPlaylistAddition() = library.cancelPlaylistAddition()
 
@@ -5067,12 +5113,6 @@ object PlayerState {
         signedIn: Boolean,
     ) = library.fetchUserPlaylists(song, signedIn)
 
-    fun addToPlaylist(
-        playlistId: String,
-        song: SongItem,
-        onResult: (Result<Unit>) -> Unit,
-    ) = library.addToPlaylist(playlistId, song, onResult)
-
     fun togglePlay() {
         if (isListenTogetherGuest()) return
         if (deviceConnect.isActive) {
@@ -5081,6 +5121,20 @@ object PlayerState {
             togglePlayInternal()
         }
     }
+
+    /** The playback intent that [togglePlay] flips. */
+    val wantsPlayback: Boolean
+        get() =
+            when {
+                deviceConnect.isActive -> syncSession.desiredPlaying
+
+                castManager.state.value.isConnected -> castPlayback.playbackIntent(castManager.state.value.isPlaying)
+
+                // A track still resolving has not reached the player, so the pending intent is the one to flip.
+                isPlaybackResolving -> desiredPlayback.value
+
+                else -> player.wantsPlayback
+            }
 
     fun play() = setPlaybackPlaying(true)
 
@@ -5125,13 +5179,7 @@ object PlayerState {
     }
 
     internal fun togglePlayInternal() {
-        val playing =
-            if (castManager.state.value.isConnected) {
-                castManager.state.value.isPlaying
-            } else {
-                player.wantsPlayback
-            }
-        setPlaybackPlaying(!playing)
+        setPlaybackPlaying(!wantsPlayback)
     }
 
     private fun playInternal() {
@@ -5180,7 +5228,7 @@ object PlayerState {
         val track = currentTrack ?: return false
         if (networkRecoveryActive) return false
         if (player.playbackReady && player.loadFailure.value == null && !showPlayerError) return false
-        playTrackInternal(track, emptyList())
+        playTrackInternal(track, emptyList(), resumeCurrent = true)
         return true
     }
 
@@ -5229,6 +5277,8 @@ object PlayerState {
         if (userAction) _explicitPlaybackGeneration.updateAndGet { it + 1 }
         val dur = playbackDuration.value
         val targetMs = if (dur > 0) positionMs.coerceIn(0, dur) else positionMs.coerceAtLeast(0)
+        // Publish only a seek this player will apply.
+        if (!castManager.state.value.isConnected && !player.releaseOutputHandoff()) return
         ListenTogetherState.listenTogetherManager.sendSeek(targetMs)
         seekToPositionInternal(targetMs)
     }
@@ -5239,6 +5289,8 @@ object PlayerState {
             scope.launch { seekCastTo(positionMs) }
             return
         }
+        // The current song may already have ended into the next one's output, which its pending EOF promotes.
+        if (!player.releaseOutputHandoff()) return
         cancelCrossfadeForManualAction()
         invalidatePersistedRestore()
         val dur = player.duration.value
@@ -5280,6 +5332,7 @@ object PlayerState {
             scope.launch { seekCastTo(targetMs) }
             return
         }
+        if (!player.releaseOutputHandoff()) return
         cancelCrossfadeForManualAction()
         invalidatePersistedRestore()
         val dur = player.duration.value
@@ -5354,8 +5407,10 @@ object PlayerState {
     private suspend fun finalizeHistory(
         nextSong: SongItem? = null,
         close: Boolean = false,
+        replayGeneration: Long? = null,
     ) {
         history.finalizeSession(
+            replayGeneration = replayGeneration,
             nextSong = nextSong,
             isPlaying = ::isPlaybackActive,
             reportingEnabled = externalReportingEnabled,

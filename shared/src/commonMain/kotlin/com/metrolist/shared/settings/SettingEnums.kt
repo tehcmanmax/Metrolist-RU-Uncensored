@@ -127,6 +127,9 @@ enum class LibraryContentSort {
     LENGTH,
     PLAYTIME,
     DOWNLOADED,
+    MOST_PLAYED,
+    LAST_USED,
+    RECENTLY_PLAYED,
 }
 
 enum class FontOption {
@@ -142,11 +145,6 @@ enum class AnimatedCoverResolution {
     MEDIUM_720,
     HIGH_1080,
     ORIGINAL,
-}
-
-enum class YouTubeCanvasMode {
-    SHORT_CLIPS,
-    FULL_VIDEO,
 }
 
 enum class LoudnessLevel(

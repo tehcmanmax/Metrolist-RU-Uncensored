@@ -43,7 +43,10 @@ import com.metrolist.shared.db.entities.SortedSongArtistMap
 import com.metrolist.shared.db.entities.SpeedDialItem
 import com.metrolist.shared.scrobble.PendingScrobble
 
-const val DATABASE_VERSION = 71
+const val DATABASE_VERSION = 72
+
+internal val MIGRATION_71_72_SQL =
+    listOf("ALTER TABLE event ADD COLUMN playlistId TEXT")
 
 internal val MIGRATION_70_71_SQL =
     listOf(
@@ -308,3 +311,5 @@ expect object MusicDatabaseConstructor : RoomDatabaseConstructor<MusicDatabase> 
 }
 
 expect fun getDatabaseBuilder(context: Any? = null): RoomDatabase.Builder<MusicDatabase>
+
+internal expect fun Throwable.isDatabaseReadFailure(): Boolean

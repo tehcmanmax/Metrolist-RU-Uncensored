@@ -7,7 +7,6 @@ import com.metrolist.shared.playback.canRetireIosCaptureFor
 import com.metrolist.shared.playback.canReuseCachedAudio
 import com.metrolist.shared.playback.isWebmOpus
 import com.metrolist.shared.playback.opus.OpusMp4Remuxer
-import com.metrolist.shared.playback.requiresIosAudioCapture
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import io.ktor.client.HttpClient
@@ -17,6 +16,7 @@ import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.autoreleasepool
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
@@ -96,14 +96,19 @@ internal class IosPlaybackCache(
 
     fun acquire(resource: PlaybackResource): IosPlaybackCapture? {
         val remuxOpus = resource.isWebmOpus()
-        val required = resource.requiresIosAudioCapture
-        val publish = Settings.shared.songCacheEnabled && Settings.shared.maxSongCacheSize != 0 && !resource.isSabr
-        if ((!publish && !required) ||
-            (!resource.isSabr && (!resource.isDirectFile || !isTrustedAudioDownloadUrl(resource.url))) ||
+        // Googlevideo throttles ranges above about 10 MiB to near real time, and AVPlayer asks for the whole file,
+        // so long direct files never become ready. Captures fetch 1 MiB ranges, so every direct file streams
+        // through one even when the song cache is off or too small to keep it.
+        if ((!resource.isSabr && (!resource.isDirectFile || !isTrustedAudioDownloadUrl(resource.url))) ||
             (!remuxOpus && !isIosPlayableAudioMimeType(resource.mimeType))
         ) {
             return null
         }
+        val knownLength = (resource.sabrBootstrap?.contentLengthBytes ?: resource.contentLengthBytes)?.takeIf { it > 0L }
+        val cacheBudget = publicationLimit()
+        val publish =
+            Settings.shared.songCacheEnabled && Settings.shared.maxSongCacheSize != 0 && !resource.isSabr &&
+                (knownLength == null || knownLength <= cacheBudget)
         captures
             .filter { it.canRetireFor(resource) }
             .forEach { expired ->
@@ -111,33 +116,32 @@ internal class IosPlaybackCache(
                 discard(expired)
             }
         if (captures.any { it.failedFor(resource) }) return null
-        captures.lastOrNull { it.matches(resource) && (it.mayPublish || (required && !publish && it.users > 0)) }?.let {
+        captures.lastOrNull { it.matches(resource) && (it.mayPublish || (!publish && it.users > 0)) }?.let {
             it.bind(resource)
             it.renewAsset()
             it.retainOwner()
             return it
         }
-        val configured = Settings.shared.maxSongCacheSize.toLong() * AUDIO_RANGE_BYTES
-        val budget =
-            if (remuxOpus) {
-                IOS_OPUS_MAX_INPUT_BYTES
-            } else if (!publish ||
-                configured < 0L
-            ) {
-                MAX_CAPTURE_BYTES
-            } else {
-                minOf(configured, MAX_CAPTURE_BYTES)
+        val fileLimit =
+            when {
+                remuxOpus -> IOS_OPUS_MAX_INPUT_BYTES
+
+                // An unknown length is checked against the cache limit when it is published, so playback is not capped by it.
+                publish && knownLength != null -> cacheBudget
+
+                else -> MAX_CAPTURE_BYTES
             }
         val captureDirectory = runCatching { initializedDirectory }.getOrNull() ?: return null
-        val knownLength = (resource.sabrBootstrap?.contentLengthBytes ?: resource.contentLengthBytes)?.takeIf { it > 0L }
-        if (knownLength != null && knownLength !in MINIMUM_AUDIO_BYTES..budget) return null
+        if (knownLength != null && knownLength !in MINIMUM_AUDIO_BYTES..fileLimit) return null
         var reservation: Long
         while (true) {
             val pending = captures.sumOf { it.pendingBytes }
             val available = availableSpace(captureDirectory) - DISK_RESERVE_BYTES - pending
-            reservation = knownLength ?: minOf(budget - captures.sumOf { it.reservation }, available)
-            if (captures.size < 4 && reservation in MINIMUM_AUDIO_BYTES..budget &&
-                captures.sumOf { it.reservation } <= budget - reservation && available >= reservation
+            // The per-file limit must not cap other captures, or one long track would lock out the next song.
+            val reserved = captures.sumOf { it.reservation }
+            reservation = knownLength ?: minOf(fileLimit, MAX_CAPTURE_BYTES - reserved, available)
+            if (captures.size < 4 && reservation in MINIMUM_AUDIO_BYTES..fileLimit &&
+                reserved <= MAX_CAPTURE_BYTES - reservation && available >= reservation
             ) {
                 break
             }
@@ -158,6 +162,11 @@ internal class IosPlaybackCache(
                 captures.add(it)
             }
         }.getOrNull()
+    }
+
+    fun publicationLimit(): Long {
+        val configured = Settings.shared.maxSongCacheSize.toLong() * AUDIO_RANGE_BYTES
+        return if (configured < 0L) MAX_CAPTURE_BYTES else minOf(configured, MAX_CAPTURE_BYTES)
     }
 
     fun release(capture: IosPlaybackCapture?) {
@@ -246,27 +255,31 @@ internal class IosPlaybackCapture(
             maximumBytes,
             CoroutineScope(scope.coroutineContext + Dispatchers.IO),
             write = { offset, bytes, length ->
-                if (cachedFreeBytes < 0L ||
-                    bytesWrittenSinceSpaceCheck >= SPACE_CHECK_INTERVAL_BYTES ||
-                    cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES < length
-                ) {
-                    cachedFreeBytes =
-                        (files.attributesOfFileSystemForPath(captureDirectory, null)?.get(NSFileSystemFreeSize) as? NSNumber)
-                            ?.longLongValue ?: 0L
-                    bytesWrittenSinceSpaceCheck = 0L
+                autoreleasepool {
+                    if (cachedFreeBytes < 0L ||
+                        bytesWrittenSinceSpaceCheck >= SPACE_CHECK_INTERVAL_BYTES ||
+                        cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES < length
+                    ) {
+                        cachedFreeBytes =
+                            (files.attributesOfFileSystemForPath(captureDirectory, null)?.get(NSFileSystemFreeSize) as? NSNumber)
+                                ?.longLongValue ?: 0L
+                        bytesWrittenSinceSpaceCheck = 0L
+                    }
+                    check(cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES >= length) {
+                        "Insufficient space for playback capture"
+                    }
+                    file.seekToFileOffset(offset.toULong())
+                    val data = bytes.usePinned { NSData.create(it.addressOf(0), length.toULong()) }
+                    check(file.writeData(data, error = null)) { "Could not capture audio" }
+                    bytesWrittenSinceSpaceCheck += length
                 }
-                check(cachedFreeBytes - bytesWrittenSinceSpaceCheck - IosPlaybackCache.DISK_RESERVE_BYTES >= length) {
-                    "Insufficient space for playback capture"
-                }
-                file.seekToFileOffset(offset.toULong())
-                val data = bytes.usePinned { NSData.create(it.addressOf(0), length.toULong()) }
-                check(file.writeData(data, error = null)) { "Could not capture audio" }
-                bytesWrittenSinceSpaceCheck += length
             },
             read = { offset, length ->
-                file.seekToFileOffset(offset.toULong())
-                val data = checkNotNull(file.readDataUpToLength(length.toULong(), error = null))
-                data.bytes?.readBytes(data.length.toInt()) ?: ByteArray(0)
+                autoreleasepool {
+                    file.seekToFileOffset(offset.toULong())
+                    val data = checkNotNull(file.readDataUpToLength(length.toULong(), error = null))
+                    data.bytes?.readBytes(data.length.toInt()) ?: ByteArray(0)
+                }
             },
             resourceForRequest = { currentResource.value },
             onRequestFinished = onFilesChanged,
@@ -506,7 +519,11 @@ internal class IosPlaybackCapture(
 
     val isRemuxed: Boolean get() = remuxOpus
 
-    suspend fun copyCompleted(destination: String): Pair<String?, Long> {
+    suspend fun copyCompleted(
+        destination: String,
+        maximumBytes: Long = Long.MAX_VALUE,
+        mayContinue: () -> Boolean = { mayPublish },
+    ): Pair<String?, Long> {
         // Opus captures publish the MP4 that AVPlayer played, since iOS cannot play the WebM source.
         remuxed()?.let { pending ->
             val bytes = pending.await().getOrThrow()
@@ -515,7 +532,8 @@ internal class IosPlaybackCapture(
             return "audio/mp4" to bytes.size.toLong()
         }
         var result: Pair<String?, Long>? = null
-        source.copyComplete(mayContinue = { mayPublish }) { mimeType, size ->
+        source.copyComplete(mayContinue) { mimeType, size ->
+            check(size <= maximumBytes) { "Captured audio exceeds the requested limit" }
             val actual = (files.attributesOfItemAtPath(path, null)?.get(NSFileSize) as? NSNumber)?.longLongValue
             check(actual == size) { "Captured audio length does not match" }
             check(files.copyItemAtPath(path, toPath = destination, error = null)) { "Could not copy captured audio" }

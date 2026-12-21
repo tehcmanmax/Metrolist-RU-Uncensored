@@ -65,7 +65,6 @@ import com.metrolist.shared.ui.LocalIsTv
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.navigation.navigationPopupSource
-import com.metrolist.shared.ui.sound.playMetroHonkIfEnabled
 import com.metrolist.shared.ui.tv.tvFocusHighlight
 import org.jetbrains.compose.resources.stringResource
 
@@ -91,6 +90,8 @@ fun VintageClassicControls(
     onSkipPrevious: (() -> Unit)?,
     onTogglePlay: () -> Unit,
     onSkipNext: (() -> Unit)?,
+    onLongSkipPrevious: (() -> Unit)? = null,
+    onLongSkipNext: (() -> Unit)? = null,
     onToggleLike: () -> Unit,
     contentColor: Color,
     buttonColor: Color,
@@ -138,7 +139,11 @@ fun VintageClassicControls(
                 onClick = { onSkipPrevious?.invoke() },
                 enabled = onSkipPrevious != null,
                 colors = iconColors,
-                modifier = Modifier.size(48.dp).tvFocusHighlight(CircleShape),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .tvFocusHighlight(CircleShape)
+                        .episodeLongPress(onSkipPrevious != null, forward = false, action = onLongSkipPrevious),
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(
@@ -164,7 +169,6 @@ fun VintageClassicControls(
                         if (playPauseFocusRequester != null) Modifier.focusRequester(playPauseFocusRequester) else Modifier,
                     ).semantics { contentDescription = playPauseDescription }
                     .clickable(role = Role.Button, onClick = {
-                        playMetroHonkIfEnabled()
                         haptics.toggle(!isPlaying)
                         onTogglePlay()
                     }),
@@ -192,7 +196,11 @@ fun VintageClassicControls(
                 onClick = { onSkipNext?.invoke() },
                 enabled = onSkipNext != null,
                 colors = iconColors,
-                modifier = Modifier.size(48.dp).tvFocusHighlight(CircleShape),
+                modifier =
+                    Modifier
+                        .size(48.dp)
+                        .tvFocusHighlight(CircleShape)
+                        .episodeLongPress(onSkipNext != null, forward = true, action = onLongSkipNext),
                 shapes = IconButtonDefaults.shapes(),
             ) {
                 Icon(

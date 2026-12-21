@@ -26,10 +26,12 @@ class DeviceConnectPitchCodecTest {
         val messages =
             listOf(
                 DcSyncMessage(DcSyncMessageType.COMMAND, command = command),
-                DcSyncMessage(DcSyncMessageType.STATE, snapshot = snapshot),
+                DcSyncMessage(DcSyncMessageType.STATE, snapshot = snapshot, selectionRevision = 1L),
                 DcSyncMessage(DcSyncMessageType.TRANSFER, snapshot = snapshot),
                 DcSyncMessage(
                     DcSyncMessageType.UPDATE,
+                    revision = 3L,
+                    selectionRevision = 2L,
                     speed = 1.25f,
                     pitch = 0.75f,
                     canExtendQueue = true,
@@ -54,6 +56,7 @@ class DeviceConnectPitchCodecTest {
         val legacyUpdate = DcJson.decodeFromString<DcSyncMessage>("""{"type":"UPDATE","ready":false}""")
         assertFalse(legacyState.canExtendQueue)
         assertFalse(legacyUpdate.canExtendQueue)
+        assertEquals(0L, legacyUpdate.selectionRevision)
         assertNull(legacyState.playbackError)
         assertNull(legacyUpdate.playbackError)
         val command = DcJson.decodeFromString<DcPlaybackCommand>("""{"action":"SPEED","speed":1.25}""")
@@ -68,6 +71,7 @@ class DeviceConnectPitchCodecTest {
         val update =
             DcSyncMessage(
                 DcSyncMessageType.UPDATE,
+                selectionRevision = 1L,
                 speed = 1.5f,
                 pitch = 0.75f,
                 canExtendQueue = true,
@@ -209,6 +213,16 @@ class DeviceConnectPitchCodecTest {
                 queue = MusicQueueSnapshot(displayedItems = songs, originalItems = songs, currentIndex = 0),
                 ready = true,
             )
+        for (playing in listOf(false, true)) {
+            val swipe = DcPlaybackCommand(DcPlaybackAction.SELECT, index = 0, startPlaying = !playing, preservePlaying = true)
+            val received = DcJson.decodeFromString<DcPlaybackCommand>(DcJson.encodeToString(swipe))
+            val action = if (playing) DcPlaybackAction.PLAY else DcPlaybackAction.PAUSE
+            val before = state.copy(queue = state.queue.copy(currentIndex = 1), playing = !playing)
+            val updated = reduceDcPlayback(before, DcPlaybackCommand(action))!!.playback
+            val previous = reduceDcPlayback(updated, received)!!.playback
+            assertEquals(0, previous.queue.currentIndex)
+            assertEquals(playing, previous.playing)
+        }
         for (action in listOf(DcPlaybackAction.SELECT, DcPlaybackAction.REPLACE_QUEUE)) {
             for (startPlaying in listOf(false, true, null)) {
                 val command = DcPlaybackCommand(action, songs = songs, index = 1, startPlaying = startPlaying)

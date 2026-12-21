@@ -10,6 +10,7 @@ import com.metrolist.shared.constants.DelegatedSessionIdKey
 import com.metrolist.shared.constants.DiscordPendingAuthSessionKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthKey
 import com.metrolist.shared.constants.LyricsOpenRouterOAuthSessionKey
+import com.metrolist.shared.constants.RemoteApiClientsKey
 import com.metrolist.shared.constants.SonosphereTokenKey
 import com.metrolist.shared.constants.TealAppPasswordKey
 import com.metrolist.shared.utils.LogBridge
@@ -38,6 +39,7 @@ import java.util.Base64
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
@@ -92,6 +94,7 @@ private val secretKeys =
         "discordRefreshToken",
         "listenTogetherDesktopSession",
         "deviceConnectPairedDevices",
+        RemoteApiClientsKey,
         "listenTogetherPairedRoomCode",
         "listenTogetherAutoJoinPairedRoom",
     )
@@ -167,7 +170,7 @@ internal actual fun defaultMultiplatformSettings(): MultiplatformSettings {
         secretStore = secretStore,
     ).also { settings ->
         desktopSettings = settings
-        Runtime.getRuntime().addShutdownHook(Thread({ settings.flush() }, "DesktopSettingsFlush"))
+        Runtime.getRuntime().addShutdownHook(Thread(settings::flushOnShutdown, "DesktopSettingsFlush"))
     }
 }
 
@@ -517,10 +520,23 @@ internal class DesktopFileSettings(
                 try {
                     persistPending()
                 } catch (e: Exception) {
-                    captureDesktopSettingsFailure(e)
-                    System.err.println("Failed to persist desktop settings (${e::class.simpleName})")
+                    reportWriteFailure(e)
                 }
             }, 250, TimeUnit.MILLISECONDS)
+    }
+
+    fun flushOnShutdown() {
+        try {
+            flush()
+        } catch (error: ExecutionException) {
+            val cause = error.cause as? IOException ?: throw error
+            reportWriteFailure(cause)
+        }
+    }
+
+    private fun reportWriteFailure(error: Exception) {
+        captureDesktopSettingsFailure(error)
+        System.err.println("Failed to persist desktop settings (${error::class.simpleName})")
     }
 
     override fun flush() {

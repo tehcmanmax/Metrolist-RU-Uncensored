@@ -138,7 +138,6 @@ import com.metrolist.shared.ui.menu.cursorContextMenu
 import com.metrolist.shared.ui.menu.rememberCursorContextMenuState
 import com.metrolist.shared.ui.navigation.blockInput
 import com.metrolist.shared.ui.navigation.navigationPopupSource
-import com.metrolist.shared.ui.theme.uiEnhanced
 import com.metrolist.shared.utils.ShareUrls
 import com.metrolist.shared.utils.formatDuration
 import kotlinx.coroutines.delay
@@ -450,7 +449,7 @@ private fun StandardPlayerProgress(colorScheme: ColorScheme) {
     val canSeek = !isListenTogetherGuest && !isLive
 
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -618,7 +617,7 @@ fun StandardBottomPlayer(
                             modifier =
                                 Modifier
                                     .songThumbSize(PlayerState.currentTrack, 44.dp)
-                                    .clip(RoundedCornerShape(uiEnhanced(4.dp, 8.dp)))
+                                    .clip(RoundedCornerShape(8.dp))
                                     .hoverable(compactCoverInteractionSource)
                                     .clickable(
                                         indication = null,
@@ -681,6 +680,10 @@ fun StandardBottomPlayer(
                                 trackMarquee,
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
+                                if (PlayerState.currentTrack?.isExplicit == true) {
+                                    ExplicitBadge()
+                                    Spacer(Modifier.width(4.dp))
+                                }
                                 artists.forEachIndexed { idx, artist ->
                                     Text(
                                         text = artist.displayName,
@@ -703,10 +706,6 @@ fun StandardBottomPlayer(
                                             color = colorScheme.onSurfaceVariant,
                                         )
                                     }
-                                }
-                                if (PlayerState.currentTrack?.isExplicit == true) {
-                                    Spacer(Modifier.width(4.dp))
-                                    ExplicitBadge()
                                 }
                             }
                         }
@@ -825,7 +824,7 @@ fun StandardBottomPlayer(
                                 modifier =
                                     Modifier
                                         .songThumbSize(PlayerState.currentTrack, 48.dp)
-                                        .clip(RoundedCornerShape(uiEnhanced(4.dp, 8.dp)))
+                                        .clip(RoundedCornerShape(8.dp))
                                         .hoverable(standardCoverInteractionSource)
                                         .clickable(
                                             indication = null,
@@ -888,6 +887,10 @@ fun StandardBottomPlayer(
                                     trackMarquee,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (PlayerState.currentTrack?.isExplicit == true) {
+                                        ExplicitBadge()
+                                        Spacer(Modifier.width(4.dp))
+                                    }
                                     artists.forEachIndexed { idx, artist ->
                                         Text(
                                             text = artist.displayName,
@@ -910,10 +913,6 @@ fun StandardBottomPlayer(
                                                 color = colorScheme.onSurfaceVariant,
                                             )
                                         }
-                                    }
-                                    if (PlayerState.currentTrack?.isExplicit == true) {
-                                        Spacer(Modifier.width(4.dp))
-                                        ExplicitBadge()
                                     }
                                 }
                             }

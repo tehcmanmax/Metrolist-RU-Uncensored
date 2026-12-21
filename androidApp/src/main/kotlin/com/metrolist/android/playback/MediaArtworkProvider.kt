@@ -29,6 +29,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
+import okio.ByteString.Companion.encodeUtf8
 import org.jetbrains.compose.resources.ExperimentalResourceApi
 import org.jetbrains.compose.resources.getDrawableResourceBytes
 import org.jetbrains.compose.resources.getSystemResourceEnvironment
@@ -36,6 +37,7 @@ import java.io.File
 import java.io.FileNotFoundException
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CopyOnWriteArrayList
 
 private const val CURRENT_ARTWORK_TARGET_PX = 512
 private const val CURRENT_ARTWORK_UPGRADE_TIMEOUT_MS = 4_000L
@@ -53,11 +55,16 @@ internal fun mediaArtworkUri(
     url: String?,
     isCurrent: Boolean = false,
 ): Uri? {
-    if (isCurrent) MediaArtworkProvider.currentArtwork = url?.let { canonicalArtworkUrl(it) to it }
-    if (url == null) return null
+    if (url == null) {
+        if (isCurrent) MediaArtworkProvider.currentArtwork = null
+        return null
+    }
+    // Media3 publishes the whole queue on the main thread. Resolve Coil keys only when a client opens a cover.
+    val key = url.encodeUtf8().sha256().hex()
+    if (isCurrent) MediaArtworkProvider.currentArtwork = key to url
     val uri = url.toUri()
     if (uri.scheme == "content" || uri.scheme == "android.resource") return uri
-    return artworkContentUri(packageName, canonicalArtworkUrl(url), url)
+    return artworkContentUri(packageName, key, url)
 }
 
 /** Asks the provider for a center square crop of [uri]. URIs of other providers are returned unchanged. */
@@ -92,8 +99,10 @@ class MediaArtworkProvider : ContentProvider() {
     private val artworkUpgrade = CurrentArtworkUpgradeCooldown()
 
     companion object {
-        // Cached artwork reveals listening history, so only trusted connected media controllers may read it.
-        internal val allowedPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
+        internal val controllerPackages: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        // A host can have overlapping car sessions and its Media3 controller can time out independently.
+        internal val carHostPackages = CopyOnWriteArrayList<String>()
 
         // Queue and Auto browsing can evict approvals while the current metadata still holds its URI.
         @Volatile
@@ -121,7 +130,12 @@ class MediaArtworkProvider : ContentProvider() {
         if (mode != "r" || uri.path != "/artwork") throw FileNotFoundException()
         val caller = callingPackage
         // A null caller is an in-process call, not a binder request from another app.
-        if (caller != null && caller != context?.packageName && caller !in allowedPackages && !isSystemMediaUi()) {
+        if (caller != null &&
+            caller != context?.packageName &&
+            caller !in controllerPackages &&
+            caller !in carHostPackages &&
+            !isSystemMediaUi()
+        ) {
             throw SecurityException()
         }
         val key = uri.getQueryParameter("key") ?: throw FileNotFoundException()
@@ -145,7 +159,7 @@ class MediaArtworkProvider : ContentProvider() {
                     }
                     val retained = DownloadedArtwork(appContext).file(url)
                     if (currentUrl != null) {
-                        openCurrentMediaArtwork(appContext, url, key, retained)?.let { return@withTimeout it }
+                        openCurrentMediaArtwork(appContext, url, canonicalArtworkUrl(url), retained)?.let { return@withTimeout it }
                     }
                     if (retained.length() > 0) {
                         try {
@@ -165,7 +179,7 @@ class MediaArtworkProvider : ContentProvider() {
                                     .Builder(appContext)
                                     .data(url)
                                     .size(512)
-                                    .diskCacheKey(key)
+                                    .diskCacheKey(canonicalArtworkUrl(url))
                                     .memoryCachePolicy(CachePolicy.DISABLED)
                                     .build(),
                             )
