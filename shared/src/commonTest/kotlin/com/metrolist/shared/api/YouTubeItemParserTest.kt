@@ -715,5 +715,145 @@ class YouTubeItemParserTest {
         assertEquals("MPREb_album", song.album?.id)
     }
 
+    @Test
+    fun parsesYouTubeWebVideoSearchCandidatesAndIgnoresShortsShelves() {
+        val response =
+            renderer(
+                """
+                {
+                  "contents": {
+                    "twoColumnSearchResultsRenderer": {
+                      "primaryContents": {
+                        "sectionListRenderer": {
+                          "contents": [
+                            {
+                              "itemSectionRenderer": {
+                                "contents": [
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "-myjs2cFvm4",
+                                      "title": {"runs": [{"text": "ЛСП ● Монетка"}]},
+                                      "lengthText": {"simpleText": "3:20"},
+                                      "ownerText": {"runs": [{"text": "Andrey Shark", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCshark"}}}]},
+                                      "publishedTimeText": {"simpleText": "5 years ago"},
+                                      "viewCountText": {"simpleText": "123,456 views"},
+                                      "navigationEndpoint": {"commandMetadata": {"webCommandMetadata": {"webPageType": "WEB_PAGE_TYPE_WATCH", "url": "/watch?v=-myjs2cFvm4"}}}
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "unrs1wnz0r4",
+                                      "title": {"runs": [{"text": "ЛСП - Монетка"}]},
+                                      "lengthText": {"simpleText": "3:21"},
+                                      "ownerText": {"runs": [{"text": "ЛСП", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCr19_2h5_vUv6T4Gbo4PU7w"}}}]},
+                                      "ownerBadges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_VERIFIED_ARTIST", "icon": {"iconType": "AUDIO_BADGE"}}}],
+                                      "publishedTimeText": {"simpleText": "9 years ago"},
+                                      "viewCountText": {"simpleText": "64,670,873 views"}
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "fanVerified01",
+                                      "title": {"runs": [{"text": "ЛСП - Монетка"}]},
+                                      "lengthText": {"simpleText": "3:21"},
+                                      "ownerText": {"runs": [{"text": "ЛСП / Official Fan Channel"}]},
+                                      "ownerBadges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_VERIFIED"}}]
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "vlxHymBMDRE",
+                                      "title": {"runs": [{"text": "Memory without Shadow"}]},
+                                      "lengthText": {"simpleText": "4:07"},
+                                      "ownerText": {"runs": [{"text": "Various Artists - Topic"}]}
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "4xDzrJKXOOY",
+                                      "title": {"runs": [{"text": "synthwave radio beats to chill/game to"}]},
+                                      "ownerText": {"runs": [{"text": "Lofi Girl"}]},
+                                      "badges": [{"metadataBadgeRenderer": {"style": "BADGE_STYLE_TYPE_LIVE_NOW", "icon": {"iconType": "LIVE"}}}]
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "l98w9OSKVNA",
+                                      "title": {"runs": [{"text": "12 A.M Study Session"}]},
+                                      "lengthText": {"simpleText": "57:29"},
+                                      "ownerText": {"runs": [{"text": "Lofi Girl"}]}
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "TlWYgGyNnJo",
+                                      "title": {"runs": [{"text": "1 A.M Chill Session"}]},
+                                      "lengthText": {"simpleText": "2:29:12"},
+                                      "ownerText": {"runs": [{"text": "Lofi Girl"}]}
+                                    }
+                                  },
+                                  {
+                                    "videoRenderer": {
+                                      "videoId": "shortRow1234",
+                                      "title": {"runs": [{"text": "Short clip"}]},
+                                      "lengthText": {"simpleText": "0:18"},
+                                      "ownerText": {"runs": [{"text": "Someone"}]},
+                                      "navigationEndpoint": {
+                                        "reelWatchEndpoint": {"videoId": "shortRow1234"},
+                                        "commandMetadata": {"webCommandMetadata": {"webPageType": "WEB_PAGE_TYPE_SHORTS", "url": "/shorts/shortRow1234"}}
+                                      }
+                                    }
+                                  },
+                                  {
+                                    "gridShelfViewModel": {
+                                      "contents": [{"shortsLockupViewModel": {"onTap": {"innertubeCommand": {"reelWatchEndpoint": {"videoId": "shelfShort1"}}}}}]
+                                    }
+                                  }
+                                ]
+                              }
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  }
+                }
+                """,
+            )
+
+        val candidates = parseYouTubeWebVideoSearchResponse(response)
+        assertEquals(8, candidates.size)
+
+        val ordinary = candidates[0]
+        assertEquals("-myjs2cFvm4", ordinary.videoId)
+        assertEquals(200L, ordinary.durationSeconds)
+        assertEquals("UCshark", ordinary.ownerChannelId)
+        assertFalse(ordinary.isOfficialArtistChannel)
+        assertFalse(ordinary.isTopicChannel)
+        assertFalse(ordinary.isLive)
+
+        val officialArtist = candidates[1]
+        assertEquals("unrs1wnz0r4", officialArtist.videoId)
+        assertEquals(201L, officialArtist.durationSeconds)
+        assertTrue(officialArtist.isOfficialArtistChannel)
+
+        val verifiedFan = candidates[2]
+        assertFalse(verifiedFan.isOfficialArtistChannel)
+
+        val topic = candidates[3]
+        assertEquals("vlxHymBMDRE", topic.videoId)
+        assertEquals(247L, topic.durationSeconds)
+        assertTrue(topic.isTopicChannel)
+
+        val live = candidates[4]
+        assertEquals("4xDzrJKXOOY", live.videoId)
+        assertNull(live.durationSeconds)
+        assertTrue(live.isLive)
+
+        assertEquals(3449L, candidates[5].durationSeconds)
+        assertEquals(8952L, candidates[6].durationSeconds)
+        assertTrue(candidates[7].isShort)
+    }
+
     private fun renderer(json: String) = Json.parseToJsonElement(json.trimIndent()).jsonObject
 }

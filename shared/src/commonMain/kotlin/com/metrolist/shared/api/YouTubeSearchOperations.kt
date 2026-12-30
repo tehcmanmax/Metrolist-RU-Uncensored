@@ -68,6 +68,7 @@ internal class YouTubeSearchOperations(
         const val MAX_STALE_SEARCH_HISTORY_READS = 5
         const val ACCOUNT_FALLBACK_TIMEOUT_MS = 3_000L
         const val TOP_RESULT_ALBUM_TIMEOUT_MS = 3_000L
+        const val YOUTUBE_WEB_VIDEO_FILTER_PARAMS = "EgIQAQ=="
     }
 
     private val pendingHistoryWrites = MutableStateFlow(0)
@@ -75,6 +76,26 @@ internal class YouTubeSearchOperations(
     suspend fun awaitPendingHistoryWrites() {
         pendingHistoryWrites.first { it == 0 }
     }
+
+    suspend fun searchYouTubeWebVideos(query: String): List<YouTubeWebVideoCandidate> =
+        withContext(responseDecodeDispatcher) {
+            val guest = innerTube.createIsolatedSession(includeAccount = false)
+            try {
+                val response =
+                    guest.search(
+                        YouTubeClient.WEB,
+                        query = query,
+                        params = YOUTUBE_WEB_VIDEO_FILTER_PARAMS,
+                        continuation = null,
+                        setLogin = false,
+                    )
+                check(response.status.isSuccess()) { "YouTube web search failed with HTTP ${response.status.value}" }
+                val body = response.bodyLimited<JsonObject>(FEED_RESPONSE_LIMIT)
+                parseYouTubeWebVideoSearchResponse(body)
+            } finally {
+                guest.close()
+            }
+        }
 
     suspend fun search(
         query: String,

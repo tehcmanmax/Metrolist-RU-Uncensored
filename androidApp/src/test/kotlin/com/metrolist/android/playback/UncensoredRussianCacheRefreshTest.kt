@@ -414,6 +414,8 @@ class UncensoredRussianCacheRefreshTest {
                     },
                     onClearCounterpartCache = {},
                     onEvictCounterpartCache = {},
+                    webVideoSearch = { emptyList() },
+                    settings = Settings(MapSettings()),
                 )
 
             assertNull(resolver(290L).findUncensoredVersion(track))
@@ -444,6 +446,8 @@ class UncensoredRussianCacheRefreshTest {
                     songLookup = { id -> if (id == video.id) video else track.copy(isExplicit = explicitOnYouTube) },
                     onClearCounterpartCache = {},
                     onEvictCounterpartCache = {},
+                    webVideoSearch = { emptyList() },
+                    settings = Settings(MapSettings()),
                 )
 
             assertEquals("library_video", resolver(true).findUncensoredVersion(track)?.id)
