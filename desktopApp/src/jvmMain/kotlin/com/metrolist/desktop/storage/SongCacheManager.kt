@@ -796,6 +796,8 @@ object SongCacheManager {
     fun scheduleRussianExplicitCacheRefresh(
         enabled: Boolean,
         musicVideoResolver: MusicVideoResolver? = KoinPlatform.getKoinOrNull()?.getOrNull(),
+        includeUnbadgedInRefresh: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+        includeUnbadgedSetting: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
     ) {
         val resolver = musicVideoResolver ?: return
         val generation = uncensoredRefreshGeneration.incrementAndGet()
@@ -806,7 +808,9 @@ object SongCacheManager {
             uncensoredRefreshJob =
                 scope.launch {
                     fun isCurrent(): Boolean =
-                        uncensoredRefreshGeneration.get() == generation && Settings.shared.uncensoredRussianSongs == enabled
+                        uncensoredRefreshGeneration.get() == generation &&
+                            Settings.shared.uncensoredRussianSongs == enabled &&
+                            Settings.shared.uncensoredRussianIncludeUnbadged == includeUnbadgedSetting
 
                     val matchingSongs = LinkedHashMap<String, SongItem>()
                     synchronized(uncensoredRefreshLock) {
@@ -820,7 +824,7 @@ object SongCacheManager {
                         val song = stored ?: entry.toSongItem()
                         val matches =
                             try {
-                                resolver.isRussianExplicitSong(song)
+                                resolver.isRussianExplicitSong(song, includeUnbadged = includeUnbadgedInRefresh)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {

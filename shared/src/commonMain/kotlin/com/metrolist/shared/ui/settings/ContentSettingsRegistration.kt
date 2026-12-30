@@ -148,6 +148,16 @@ internal fun SettingsUiRegistryBuilder.registerContentSettings(host: SharedSetti
                 host.onSettingChanged(SettingsChangeEffect.UNCENSORED_RUSSIAN_SONGS, it)
             }
             switch(
+                id = "uncensoredRussianIncludeUnbadged",
+                title = stringResource(Res.string.uncensored_russian_include_unbadged),
+                description = stringResource(Res.string.uncensored_russian_include_unbadged_desc),
+                checked = settings.uncensoredRussianIncludeUnbadged,
+                enabled = settings.uncensoredRussianSongs,
+            ) {
+                settings.uncensoredRussianIncludeUnbadged = it
+                host.onSettingChanged(SettingsChangeEffect.UNCENSORED_RUSSIAN_INCLUDE_UNBADGED, it)
+            }
+            switch(
                 id = "blockAiArtists",
                 title = stringResource(Res.string.block_ai_slop_artists),
                 description = blocklistDescription,

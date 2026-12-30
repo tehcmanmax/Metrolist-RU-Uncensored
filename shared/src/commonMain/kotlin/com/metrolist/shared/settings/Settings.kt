@@ -254,6 +254,7 @@ import com.metrolist.shared.constants.TealUseNowPlayingKey
 import com.metrolist.shared.constants.TempoPitchPresetsJsonKey
 import com.metrolist.shared.constants.TokenLoginWarningDismissedKey
 import com.metrolist.shared.constants.UncensoredAudioCacheJsonKey
+import com.metrolist.shared.constants.UncensoredRussianIncludeUnbadgedKey
 import com.metrolist.shared.constants.UncensoredRussianSongsKey
 import com.metrolist.shared.constants.UpdateInstallMethodKey
 import com.metrolist.shared.constants.UseLegacyShuffleKey
@@ -392,6 +393,7 @@ class Settings(
     var hideExplicit by preference(false)
     var explicitOnly by preference(ExplicitOnlyKey, false)
     var uncensoredRussianSongs by preference(UncensoredRussianSongsKey, true)
+    var uncensoredRussianIncludeUnbadged by preference(UncensoredRussianIncludeUnbadgedKey, true)
     var hideVideoSongs by preference(false)
     var hideNonMusicalVideos by preference(HideNonMusicalVideosKey, false)
     var hidePodcasts by preference(false)

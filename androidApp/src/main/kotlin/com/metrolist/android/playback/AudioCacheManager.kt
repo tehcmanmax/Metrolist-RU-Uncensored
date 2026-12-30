@@ -608,6 +608,8 @@ class AudioCacheManager(
     fun scheduleRussianExplicitCacheRefresh(
         enabled: Boolean,
         musicVideoResolver: MusicVideoResolver,
+        includeUnbadgedInRefresh: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+        includeUnbadgedSetting: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
     ) {
         val generation = uncensoredRefreshGeneration.incrementAndGet()
         cacheGeneration.incrementAndGet()
@@ -618,7 +620,13 @@ class AudioCacheManager(
                     refreshRussianExplicitCache(
                         enabled = enabled,
                         generation = generation,
-                        isRussianExplicit = musicVideoResolver::isRussianExplicitSong,
+                        isRussianExplicit = { song ->
+                            musicVideoResolver.isRussianExplicitSong(song, includeUnbadged = includeUnbadgedInRefresh)
+                        },
+                        preferenceMatches = {
+                            Settings.shared.uncensoredRussianSongs == enabled &&
+                                Settings.shared.uncensoredRussianIncludeUnbadged == includeUnbadgedSetting
+                        },
                     )
                 }
         }

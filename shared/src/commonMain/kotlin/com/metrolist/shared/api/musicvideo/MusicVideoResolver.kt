@@ -1,6 +1,7 @@
 package com.metrolist.shared.api.musicvideo
 
 import com.metrolist.shared.api.YouTubeWebVideoCandidate
+import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.MusicVideoType
@@ -50,8 +51,17 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
 import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
+import org.koin.mp.KoinPlatform
 import kotlin.math.abs
 import kotlin.time.Clock
+
+private const val NON_RUSSIAN_CYRILLIC_CHARS = "іїєґўјљњђћџѕѓќІЇЄҐЎЈЉЊЂЋЏЅЃЌ"
+
+internal fun String.hasAnyCyrillic(): Boolean = any { it in '\u0400'..'\u04FF' }
+
+internal fun String.hasNonRussianCyrillic(): Boolean = any { it in NON_RUSSIAN_CYRILLIC_CHARS }
+
+internal fun String.hasRussianCyrillic(): Boolean = !hasNonRussianCyrillic() && any { it in '\u0410'..'\u044F' || it == 'Ё' || it == 'ё' }
 
 private fun isOfficialOrLiveVideoType(type: String?): Boolean =
     isOfficialVideoType(type) || type?.contains("LIVE", ignoreCase = true) == true
@@ -109,6 +119,14 @@ class MusicVideoResolver(
     private val webVideoSearch: suspend (String) -> List<YouTubeWebVideoCandidate> = { query ->
         GlobalYouTubeRepository.instance.searchYouTubeWebVideos(query)
     },
+    private val cachedLyricsLookup: suspend (String) -> String? = { videoId ->
+        KoinPlatform
+            .getKoinOrNull()
+            ?.getOrNull<MusicDatabase>()
+            ?.dao()
+            ?.cachedLyrics(videoId)
+            ?.lyrics
+    },
     private val settings: Settings = Settings.shared,
     private val clock: Clock = Clock.System,
 ) {
@@ -161,8 +179,18 @@ class MusicVideoResolver(
 
     private val cyrillicLyrics = linkedMapOf<String, Boolean>()
 
+    private suspend fun readCachedLyrics(videoId: String): String? =
+        try {
+            cachedLyricsLookup(videoId)?.takeIf(String::isNotBlank)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+
     private suspend fun hasCyrillicText(song: SongItem): Boolean {
         if (song.hasCyrillicMetadata() || russianMetadata(song.id)?.hasCyrillicMetadata() == true) return true
+        if (readCachedLyrics(song.id)?.hasAnyCyrillic() == true) return true
         // Russian recordings can have only Latin letters in their title and credits.
         val generation = cacheMutex.withLock { cyrillicLyrics[song.id]?.let { return it } ?: cacheGeneration }
         val result =
@@ -487,8 +515,21 @@ class MusicVideoResolver(
         return video
     }
 
-    suspend fun isRussianExplicitSong(song: SongItem): Boolean {
+    suspend fun isRussianExplicitSong(
+        song: SongItem,
+        includeUnbadged: Boolean = settings.uncensoredRussianIncludeUnbadged,
+    ): Boolean {
         if (!song.canSwitchToMusicVideo) return false
+        if (includeUnbadged && !song.isMarkedExplicit()) {
+            if (song.hasNonRussianCyrillicMetadata()) return false
+            if (song.hasRussianCyrillicMetadata()) return true
+            val localLyrics = readCachedLyrics(song.id)
+            if (localLyrics != null) {
+                if (localLyrics.hasNonRussianCyrillic()) return false
+                if (localLyrics.hasRussianCyrillic()) return true
+            }
+            return false
+        }
         if (!song.isMarkedExplicit() && !song.hasCyrillicMetadata()) return false
         if (!song.isMarkedExplicit() && trackMetadata(song.id)?.isMarkedExplicit() != true) return false
         return hasCyrillicText(song)
@@ -540,11 +581,20 @@ class MusicVideoResolver(
         return metadata
     }
 
-    private fun SongItem.hasCyrillicMetadata(): Boolean =
-        title.any { it in '\u0400'..'\u04FF' } ||
-            canonicalTitle?.any { it in '\u0400'..'\u04FF' } == true ||
-            artists.any { artist -> artist.name.any { it in '\u0400'..'\u04FF' } } ||
-            canonicalArtists.orEmpty().any { artist -> artist.name.any { it in '\u0400'..'\u04FF' } }
+    private fun SongItem.metadataTexts(): List<String> =
+        buildList {
+            add(title)
+            canonicalTitle?.let(::add)
+            artists.forEach { add(it.name) }
+            canonicalArtists.orEmpty().forEach { add(it.name) }
+        }
+
+    private fun SongItem.hasCyrillicMetadata(): Boolean = metadataTexts().any { it.hasAnyCyrillic() }
+
+    private fun SongItem.hasNonRussianCyrillicMetadata(): Boolean = metadataTexts().any { it.hasNonRussianCyrillic() }
+
+    private fun SongItem.hasRussianCyrillicMetadata(): Boolean =
+        !hasNonRussianCyrillicMetadata() && metadataTexts().any { it.hasRussianCyrillic() }
 
     suspend fun resolveMusicVideo(song: SongItem): MusicVideoResult {
         if (!song.canSwitchToMusicVideo) return MusicVideoResult.NotFound

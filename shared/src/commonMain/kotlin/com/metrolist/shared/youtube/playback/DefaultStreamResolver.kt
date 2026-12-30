@@ -124,6 +124,7 @@ class DefaultStreamResolver(
         val sourceDurationSeconds: Long?,
         val sourceIsLive: Boolean,
         val allowUncensoredVersion: Boolean,
+        val includeUnbadgedUncensored: Boolean,
     )
 
     private data class FailureKey(
@@ -473,6 +474,7 @@ class DefaultStreamResolver(
                 sourceSong?.duration?.takeIf { it > 0L },
                 sourceSong?.isLive == true,
                 !keepCanonicalMedia && Settings.shared.uncensoredRussianSongs,
+                !keepCanonicalMedia && Settings.shared.uncensoredRussianSongs && Settings.shared.uncensoredRussianIncludeUnbadged,
             )
         val nowMs = Clock.System.now().toEpochMilliseconds()
         var flightMap = if (refresh) refreshFlights else normalFlights
