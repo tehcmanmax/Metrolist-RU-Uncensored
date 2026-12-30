@@ -973,6 +973,7 @@ class CastProtocolTest {
                             profileId: String?,
                             hints: ContentHints,
                             category: PlaybackFailureCategory,
+                            sourceVideoId: String?,
                         ) = Unit
 
                         override suspend fun clearPlaybackFailures(videoId: String) = Unit

@@ -150,6 +150,7 @@ class DefaultStreamResolver(
 
     private val stateMutex = Mutex()
     private val failedProfiles = mutableMapOf<FailureKey, MutableMap<String, Long>>()
+    private val lastExtractedVideoIds = linkedMapOf<String, String>()
     private val resourceCache = linkedMapOf<CacheKey, CachedPlaybackResource>()
     private val normalFlights = mutableMapOf<CacheKey, Flight>()
     private val refreshFlights = mutableMapOf<CacheKey, Flight>()
@@ -187,7 +188,8 @@ class DefaultStreamResolver(
 
     override suspend fun clearPlaybackFailures(videoId: String) {
         stateMutex.withLock {
-            failedProfiles.keys.removeAll { it.videoId == videoId }
+            val extractedVideoId = lastExtractedVideoIds.remove(videoId)
+            failedProfiles.keys.removeAll { it.videoId == videoId || (extractedVideoId != null && it.videoId == extractedVideoId) }
             resourceCache.keys.removeAll { it.videoId == videoId }
             (normalFlights.filterKeys { it.videoId == videoId }.values + refreshFlights.filterKeys { it.videoId == videoId }.values)
                 .forEach { it.deferred.cancel(CancellationException("Playback resolution invalidated")) }
@@ -205,6 +207,7 @@ class DefaultStreamResolver(
             currentNetworkScope = scope
             networkGeneration++
             failedProfiles.clear()
+            lastExtractedVideoIds.clear()
             resourceCache.clear()
             videoGenerations.clear()
             (normalFlights.values + refreshFlights.values).forEach {
@@ -282,6 +285,7 @@ class DefaultStreamResolver(
         profileId: String?,
         hints: ContentHints,
         category: PlaybackFailureCategory,
+        sourceVideoId: String?,
     ) {
         val effectiveCategory =
             category.takeUnless { it == PlaybackFailureCategory.UNKNOWN }
@@ -315,9 +319,10 @@ class DefaultStreamResolver(
             refreshFlights.keys.removeAll { it.videoId == videoId }
             videoGenerations[videoId] = (videoGenerations[videoId] ?: 0L) + 1L
             if (failureKeys.isNotEmpty()) {
+                val failureVideoId = sourceVideoId?.takeIf { it.isNotBlank() } ?: lastExtractedVideoIds[videoId] ?: videoId
                 val expiresAt = Clock.System.now().toEpochMilliseconds() + FAILED_PROFILE_TTL_MS
                 val failures =
-                    failedProfiles.getOrPut(FailureKey(videoId, sessionFingerprint, networkState().cacheScope())) {
+                    failedProfiles.getOrPut(FailureKey(failureVideoId, sessionFingerprint, networkState().cacheScope())) {
                         mutableMapOf()
                     }
                 failureKeys.forEach { failures[it] = expiresAt }
@@ -441,7 +446,9 @@ class DefaultStreamResolver(
     ): PlaybackResource {
         val uploaded = requestedHints.isUploaded == true || sourceSong?.isUploaded == true || isUploadedType(sourceSong?.musicVideoType)
         val hints = if (uploaded) requestedHints.copy(isUploaded = true, wantVideo = false) else requestedHints
-        if (preferLocal && (!hints.wantVideo || !networkState().connected) && hints.playbackClientOverrideId == null) {
+        if (preferLocal && (!keepCanonicalMedia || !networkState().connected) &&
+            (!hints.wantVideo || !networkState().connected) && hints.playbackClientOverrideId == null
+        ) {
             localAudioSource?.resolve(videoId, sourceSong)?.let { return it }
         }
         val session = innerTube.sessionSnapshot()
@@ -821,6 +828,17 @@ class DefaultStreamResolver(
         }
 
         val isUncensoredAudio = uncensoredVersion != null && !shouldLookupMv
+        stateMutex.withLock {
+            if (isUncensoredAudio && extractVideoId != videoId) {
+                lastExtractedVideoIds.remove(videoId)
+                lastExtractedVideoIds[videoId] = extractVideoId
+                while (lastExtractedVideoIds.size > MAX_RESOURCE_CACHE_ENTRIES) {
+                    lastExtractedVideoIds.remove(lastExtractedVideoIds.keys.first())
+                }
+            } else if (!shouldLookupMv) {
+                lastExtractedVideoIds.remove(videoId)
+            }
+        }
         val isLive = (hints.isLive == true || sourceSong?.isLive == true) && sourceSong?.duration?.let { it > 0L } != true
         if (isLive) {
             val hlsResource =
@@ -1130,6 +1148,7 @@ class DefaultStreamResolver(
                                             stream.profileId,
                                             hints,
                                             PlaybackFailureCategory.SABR_ATTESTATION,
+                                            sourceVideoId = extractVideoId.takeIf { it != videoId },
                                         )
                                     }
                                 }

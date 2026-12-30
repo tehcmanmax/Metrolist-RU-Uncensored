@@ -744,6 +744,7 @@ class MusicService :
                         profileId = resource.profileId,
                         hints = song.toAndroidContentHints(wantVideo),
                         category = PlaybackFailureClassifier.fromThrowable(error),
+                        sourceVideoId = resource.musicVideoId,
                     )
                 },
                 onAdvance = { advanceQueueAfterCurrent() },
@@ -1800,6 +1801,7 @@ class MusicService :
                             song,
                             refresh = true,
                             excludedProfiles = excluded,
+                            keepCanonicalMedia = keepsCanonicalMedia(),
                         )
                     },
                 ) { fresh ->
@@ -2133,6 +2135,7 @@ class MusicService :
                         profileId = resource.profileId,
                         hints = hints,
                         category = failureCategory,
+                        sourceVideoId = resource.musicVideoId,
                     )
                 }
 
@@ -2151,6 +2154,7 @@ class MusicService :
                     positionMs = failure.playbackPositionMs,
                     excludedProfiles = excludedProfiles,
                     category = failureCategory,
+                    keepCanonicalMedia = keepsCanonicalMedia(),
                 )
             if (decision.action == PlaybackRecoveryAction.INVALIDATE_NETWORK) retryNetworkResource = false
             budget = recoveryResource.budget
@@ -2246,6 +2250,7 @@ class MusicService :
                                     sourceSong = song,
                                     refresh = true,
                                     excludedProfiles = excluded,
+                                    keepCanonicalMedia = keepsCanonicalMedia(),
                                 )
                             }
                         val committed =
@@ -2603,6 +2608,7 @@ class MusicService :
                                         sourceSong = playbackSong,
                                         budget = resolveBudget,
                                         category = category,
+                                        keepCanonicalMedia = keepsCanonicalMedia(),
                                     )
                                 } ?: RecoveryResourceResult(
                                     resource = null,
@@ -2742,6 +2748,7 @@ class MusicService :
                             profileId = resource.profileId,
                             hints = hints,
                             category = category,
+                            sourceVideoId = resource.musicVideoId,
                         )
                     }
                     val recovery =
@@ -2757,6 +2764,7 @@ class MusicService :
                             sourceSong = playbackSong,
                             budget = budget,
                             category = category,
+                            keepCanonicalMedia = keepsCanonicalMedia(),
                         )
                     budget = recovery.budget
                     resource = recovery.resource ?: run {
@@ -3798,7 +3806,8 @@ class MusicService :
         withContext(Dispatchers.IO) {
             val connected = PlaybackNetworkStateStore.current.connected
             // Video mode stays on across songs, but a plain song has no video of its own, so its saved file wins.
-            val skipSavedAudio = wantVideo && connected && (song.isVideoSong || song.isPodcast)
+            val keepCanonical = keepsCanonicalMedia()
+            val skipSavedAudio = (wantVideo && connected && (song.isVideoSong || song.isPodcast)) || (keepCanonical && connected)
             cachedAudioResource(skipSavedAudio) { audioCacheManager.getCachedPlaybackResource(song, readSpanProbe = readSpanProbe) }
                 ?.let { return@withContext PlaybackFetchResult(resource = it) }
             if (
@@ -3827,6 +3836,7 @@ class MusicService :
                         hints,
                         playbackAudioQuality(),
                         sourceSong = song,
+                        keepCanonicalMedia = keepCanonical,
                     )
                 Timber.tag(MUSIC_VIDEO_TAG).d(
                     "resource resolve success videoId=%s wantVideo=%s client=%s profile=%s hasVideo=%s directVideo=%s sabrVideo=%s audioItag=%s videoItag=%s videoMime=%s videoCodec=%s videoSize=%sx%s availableHeights=%s",
@@ -3863,6 +3873,7 @@ class MusicService :
                                 song.toAndroidContentHints(wantVideo = false),
                                 playbackAudioQuality(),
                                 sourceSong = song,
+                                keepCanonicalMedia = keepCanonical,
                             )
                         Timber.tag(MUSIC_VIDEO_TAG).d(
                             "resource audio fallback success videoId=%s client=%s profile=%s audioItag=%s",
@@ -3885,6 +3896,9 @@ class MusicService :
                 )
             }
         }
+
+    private fun keepsCanonicalMedia(): Boolean =
+        AndroidDeviceConnect.manager.remote.isActive || AndroidListenTogetherManager.currentManager?.isInRoom?.value == true
 
     internal fun playFromSearch(request: VoiceSearchRequest) {
         val generation = PlaybackSelections.reserve()

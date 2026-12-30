@@ -104,7 +104,12 @@ object TokenlessStreamRenewal {
                                 } catch (_: Exception) {
                                     null
                                 }
-                            tokenResource?.takeIf { it.videoId == current.videoId && !needsRenewal(it) }
+                            tokenResource?.takeIf {
+                                it.videoId == current.videoId &&
+                                    it.musicVideoId == current.musicVideoId &&
+                                    it.isUncensoredAudio == current.isUncensoredAudio &&
+                                    !needsRenewal(it)
+                            }
                         }
                     val cancellation =
                         launch {
