@@ -1795,7 +1795,7 @@ object PlayerState {
                             failed.profileId,
                             hints,
                             PlaybackFailureCategory.CDN_FORBIDDEN,
-                            sourceVideoId = failed.musicVideoId,
+                            sourceVideoId = failed.musicVideoId.takeIf { failed.isUncensoredAudio },
                         )
                         setOf(failed.profileId)
                     }
@@ -1931,7 +1931,7 @@ object PlayerState {
                                 profileId = resource.profileId,
                                 hints = hints,
                                 category = category,
-                                sourceVideoId = resource.musicVideoId,
+                                sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
                             )
                         }
 
@@ -3460,6 +3460,7 @@ object PlayerState {
             videoPlaybackEnabled = Settings.shared.musicVideoPlaybackEnabled,
             forcedClientId = forcedPlaybackClientId(),
             showError = showError,
+            networkConnected = PlaybackNetworkStateStore.current.connected,
             storedAudio = {
                 withContext(Dispatchers.IO) {
                     val wantVideo =

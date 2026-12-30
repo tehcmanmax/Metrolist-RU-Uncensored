@@ -744,7 +744,7 @@ class MusicService :
                         profileId = resource.profileId,
                         hints = song.toAndroidContentHints(wantVideo),
                         category = PlaybackFailureClassifier.fromThrowable(error),
-                        sourceVideoId = resource.musicVideoId,
+                        sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
                     )
                 },
                 onAdvance = { advanceQueueAfterCurrent() },
@@ -2135,7 +2135,7 @@ class MusicService :
                         profileId = resource.profileId,
                         hints = hints,
                         category = failureCategory,
-                        sourceVideoId = resource.musicVideoId,
+                        sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
                     )
                 }
 
@@ -2748,7 +2748,7 @@ class MusicService :
                             profileId = resource.profileId,
                             hints = hints,
                             category = category,
-                            sourceVideoId = resource.musicVideoId,
+                            sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
                         )
                     }
                     val recovery =

@@ -3239,7 +3239,7 @@ internal class IosPlaybackController(
                                             (previousSong?.toContentHints(wantVideo = false) ?: ContentHints())
                                                 .withIosAudioCapabilities(allowHls = !failed.isDirectFile && !failed.isSabr),
                                         category = PlaybackFailureCategory.UNKNOWN,
-                                        sourceVideoId = failed.musicVideoId,
+                                        sourceVideoId = failed.musicVideoId.takeIf { failed.isUncensoredAudio },
                                     )
                                 }
                             }
@@ -3267,13 +3267,15 @@ internal class IosPlaybackController(
                         val failure = player.audioCaptureFailure?.takeIf { it.resource === resource } ?: break
                         if (!audioRecovery.retry(failure)) break
                         if (failure.shouldExcludeProfile) reportAudioCaptureFailure(failure)
+                        val recoveryAction =
+                            when (failure.category) {
+                                PlaybackFailureCategory.URL_EXPIRED -> PlaybackRecoveryAction.REFRESH_URL
+                                PlaybackFailureCategory.NETWORK -> PlaybackRecoveryAction.INVALIDATE_NETWORK
+                                else -> PlaybackRecoveryAction.RETRY_CLIENT
+                            }
                         val fallbackCanonical =
                             keepsCanonicalMedia() ||
-                                (
-                                    resource.isUncensoredAudio &&
-                                        failure.category != PlaybackFailureCategory.URL_EXPIRED &&
-                                        failure.category != PlaybackFailureCategory.NETWORK
-                                )
+                                PlaybackRecoveryPolicy.shouldFallbackFromUncensoredAudio(resource, recoveryAction, failure.category)
                         resource =
                             resolveAudioResource(
                                 song,
@@ -3365,7 +3367,7 @@ internal class IosPlaybackController(
             resource.profileId,
             hints = (song?.toContentHints(wantVideo = false) ?: ContentHints()).withIosAudioCapabilities(),
             category = failure.category,
-            sourceVideoId = resource.musicVideoId,
+            sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
         )
     }
 

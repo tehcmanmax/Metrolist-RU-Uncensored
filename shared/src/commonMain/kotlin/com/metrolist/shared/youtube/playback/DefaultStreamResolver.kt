@@ -319,7 +319,13 @@ class DefaultStreamResolver(
             refreshFlights.keys.removeAll { it.videoId == videoId }
             videoGenerations[videoId] = (videoGenerations[videoId] ?: 0L) + 1L
             if (failureKeys.isNotEmpty()) {
-                val failureVideoId = sourceVideoId?.takeIf { it.isNotBlank() } ?: lastExtractedVideoIds[videoId] ?: videoId
+                val failureVideoId =
+                    resolveFailureVideoId(
+                        videoId = videoId,
+                        sourceVideoId = sourceVideoId,
+                        lastExtractedVideoId = lastExtractedVideoIds[videoId],
+                        wantVideo = hints.wantVideo,
+                    )
                 val expiresAt = Clock.System.now().toEpochMilliseconds() + FAILED_PROFILE_TTL_MS
                 val failures =
                     failedProfiles.getOrPut(FailureKey(failureVideoId, sessionFingerprint, networkState().cacheScope())) {
@@ -1148,7 +1154,7 @@ class DefaultStreamResolver(
                                             stream.profileId,
                                             hints,
                                             PlaybackFailureCategory.SABR_ATTESTATION,
-                                            sourceVideoId = extractVideoId.takeIf { it != videoId },
+                                            sourceVideoId = extractVideoId.takeIf { isUncensoredAudio && it != videoId },
                                         )
                                     }
                                 }
@@ -1576,3 +1582,13 @@ private fun resolveHlsVariantUrl(
             .substringBeforeLast('/', "")
     return "$origin/$path/$variant".replace(hlsRepeatedSlashPattern, "/")
 }
+
+internal fun resolveFailureVideoId(
+    videoId: String,
+    sourceVideoId: String?,
+    lastExtractedVideoId: String?,
+    wantVideo: Boolean,
+): String =
+    sourceVideoId?.takeIf { it.isNotBlank() }
+        ?: lastExtractedVideoId?.takeUnless { wantVideo }
+        ?: videoId
