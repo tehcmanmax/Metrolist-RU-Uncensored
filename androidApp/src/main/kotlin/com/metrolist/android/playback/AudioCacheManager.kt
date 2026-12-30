@@ -48,6 +48,7 @@ import com.metrolist.shared.playback.ffmpeg.SabrInputStream
 import com.metrolist.shared.playback.findPlaybackHttpStatusCode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
+import com.metrolist.shared.storage.AudioSourceProvenanceStore
 import com.metrolist.shared.storage.audioCacheBudget
 import com.metrolist.shared.youtube.extraction.models.toContentHints
 import com.metrolist.shared.youtube.playback.PlaybackNetworkStateStore
@@ -81,6 +82,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import org.jetbrains.compose.resources.getString
+import org.koin.mp.KoinPlatform
 import timber.log.Timber
 import java.io.File
 import java.io.FileNotFoundException
@@ -387,8 +389,9 @@ class AudioCacheManager(
         song: SongItem,
         entry: CachedAudioEntity,
         fileSize: Long,
-    ): PlaybackResource =
-        PlaybackResource(
+    ): PlaybackResource {
+        val provenance = AudioSourceProvenanceStore.get(song.id, fileSize)
+        return PlaybackResource(
             videoId = song.id,
             url =
                 when {
@@ -417,7 +420,10 @@ class AudioCacheManager(
             profileId = CACHED_AUDIO_PROFILE_ID,
             requireBoundedRange = false,
             allowPlaybackTrackingFallback = !song.isLocal && !song.isUploaded && !song.isPodcast && !song.id.startsWith("local_"),
+            musicVideoId = provenance?.sourceVideoId,
+            isUncensoredAudio = provenance?.isUncensoredAudio == true,
         ).withCachedFormat(database.dao().format(song.id).first())
+    }
 
     fun getSessionPreCachedResource(
         song: SongItem,
@@ -798,6 +804,7 @@ class AudioCacheManager(
                 database.dao().updateCachedInfo(entry.songId, false)
             }
         }
+        AudioSourceProvenanceStore.remove(entry.songId)
     }
 
     suspend fun reconcileStorage() =
@@ -1167,11 +1174,24 @@ class AudioCacheManager(
         song: SongItem,
         control: AudioDownloadControl? = null,
         onProgress: (downloadedBytes: Long, totalBytes: Long?) -> Unit = { _, _ -> },
+        isConnected: () -> Boolean = { PlaybackNetworkStateStore.current.connected },
+        isRussianExplicit: suspend (SongItem) -> Boolean = { candidate ->
+            KoinPlatform.getKoinOrNull()?.getOrNull<MusicVideoResolver>()?.isRussianExplicitSong(candidate) == true
+        },
     ): Boolean =
         withContext(Dispatchers.IO) {
             storageLock.song(song.id) {
                 val entry = database.dao().cachedAudio(song.id)
                 if (entry?.kind != KIND_CACHE || audioSize(entry.filePath) != entry.fileSize) return@song false
+                val canPromote =
+                    AudioSourceProvenanceStore.shouldPromoteCachedSong(
+                        song = song,
+                        fileSize = entry.fileSize,
+                        uncensoredEnabled = Settings.shared.uncensoredRussianSongs,
+                        isConnected = isConnected(),
+                        isRussianExplicit = isRussianExplicit,
+                    )
+                if (!canPromote) return@song false
                 val resource = cachedPlaybackResource(song, entry, entry.fileSize)
                 storeAudioFile(song, resource, KIND_DOWNLOAD, control, onProgress, promoteCache = true)
                 true
@@ -1225,6 +1245,12 @@ class AudioCacheManager(
         synchronized(activeAudioFiles) { activeAudioFiles.addAll(temporaryFiles) }
 
         try {
+            val existingProvenance =
+                if (existing?.kind == KIND_CACHE && kind == KIND_DOWNLOAD) {
+                    AudioSourceProvenanceStore.get(song.id, existing.fileSize)
+                } else {
+                    null
+                }
             val mimeType =
                 try {
                     val format = if (existing?.kind == KIND_CACHE && kind == KIND_DOWNLOAD) database.dao().format(song.id).first() else null
@@ -1232,7 +1258,10 @@ class AudioCacheManager(
                         existing?.kind == KIND_CACHE && kind == KIND_DOWNLOAD &&
                             (
                                 promoteCache ||
-                                    canReuseCachedAudio(resource, format?.itag, format?.mimeType, format?.codecs, existing.fileSize)
+                                    (
+                                        canReuseCachedAudio(resource, format?.itag, format?.mimeType, format?.codecs, existing.fileSize) &&
+                                            AudioSourceProvenanceStore.matchesResource(existingProvenance, resource)
+                                    )
                             ) &&
                             audioSize(existing.filePath, readSpanProbe = true) == existing.fileSize
                     check(reuseCache || !promoteCache) { "Cached audio is no longer complete" }
@@ -1364,6 +1393,14 @@ class AudioCacheManager(
                             } else {
                                 database.dao().updateCachedInfo(song.id, true)
                             }
+                        }
+                        if (!promoteCache || existingProvenance != null) {
+                            AudioSourceProvenanceStore.record(
+                                songId = song.id,
+                                sourceVideoId = resource.musicVideoId,
+                                isUncensoredAudio = resource.isUncensoredAudio,
+                                fileSize = storedBytes,
+                            )
                         }
                     }
                 storedPath

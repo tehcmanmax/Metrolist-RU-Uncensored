@@ -789,6 +789,8 @@ internal class IosPlaybackController(
     private var videoModeJob: Job? = null
     private var videoModeRequestId = 0L
     private var videoModeSongId: String? = null
+    private var uncensoredToggleJob: Job? = null
+    private var uncensoredToggleGeneration = 0L
     private val failedVideoResourceIds = mutableSetOf<String>()
     private var deferredVideoModeSongId: String? = null
     private var videoSurfacePlayer: IosMusicVideoSurfacePlayer? = null
@@ -3495,6 +3497,49 @@ internal class IosPlaybackController(
         pending?.queueSnapshot?.let(player::restoreQueue)
         pendingPlayback.value = null
         player.updateCastPlayback(castManager.state.value)
+    }
+
+    override fun onUncensoredRussianSongsChanged(enabled: Boolean) {
+        val generation = ++uncensoredToggleGeneration
+        uncensoredToggleJob?.cancel()
+        audioStorage?.scheduleRussianExplicitCacheRefresh(enabled, musicVideoResolver)
+        val queue = pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot()
+        val currentSong = queue.displayedItems.getOrNull(queue.currentIndex) ?: return
+        if (castOwnsPlayback || guestLocked || inListenTogether || deviceConnectOwnsPlayback ||
+            isVideoModeActive.value || isVideoResolving.value
+        ) {
+            return
+        }
+        val currentPosition = currentPositionMs()
+        val resumePlaying = wantsPlayback
+        uncensoredToggleJob =
+            scope.launch {
+                val isRussian =
+                    try {
+                        musicVideoResolver.isRussianExplicitSong(currentSong)
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (!isRussian || uncensoredToggleGeneration != generation || Settings.shared.uncensoredRussianSongs != enabled) {
+                    return@launch
+                }
+                if (audioStorage?.isDownloaded(currentSong.id) == true) return@launch
+                if (!PlaybackNetworkStateStore.current.connected) return@launch
+                resolver.clearPlaybackFailures(currentSong.id)
+                audioStorage?.prepareCurrentSongForUncensoredReload(currentSong.id)
+                if (uncensoredToggleGeneration != generation || Settings.shared.uncensoredRussianSongs != enabled) return@launch
+                val activeQueue = pendingPlayback.value?.queueSnapshot ?: player.queueSnapshot()
+                if (activeQueue.displayedItems.getOrNull(activeQueue.currentIndex)?.id != currentSong.id) return@launch
+                requestPlayback(
+                    requestedSong = currentSong,
+                    queue = activeQueue.displayedItems,
+                    index = activeQueue.currentIndex,
+                    startPositionMs = currentPosition,
+                    startPlaying = resumePlaying,
+                )
+            }
     }
 
     override fun disconnectCast() {

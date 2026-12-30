@@ -131,6 +131,8 @@ data class DownloadedFile(
     val explicitness: Boolean? = null,
     val loudnessDb: Double? = null,
     val perceptualLoudnessDb: Double? = null,
+    val sourceVideoId: String? = null,
+    val isUncensoredAudio: Boolean = false,
 ) {
     fun toPlaybackResource(song: SongItem?): PlaybackResource =
         PlaybackResource(
@@ -144,6 +146,8 @@ data class DownloadedFile(
             allowPlaybackTrackingFallback =
                 song != null && song.id == songId && !song.isLocal && !song.isUploaded && !song.isPodcast && !songId.startsWith("local_"),
             profileId = "downloaded-audio",
+            musicVideoId = sourceVideoId,
+            isUncensoredAudio = isUncensoredAudio,
         )
 
     fun toSongItem(): SongItem {
@@ -1014,6 +1018,8 @@ object DownloadManager {
                                 explicitness = song.artworkExplicitness,
                                 loudnessDb = downloadedResource?.loudnessDb,
                                 perceptualLoudnessDb = downloadedResource?.perceptualLoudnessDb,
+                                sourceVideoId = downloadedResource?.musicVideoId,
+                                isUncensoredAudio = downloadedResource?.isUncensoredAudio == true,
                             )
                         synchronized(metadataLock) {
                             if (activeJobs[song.id] !== coroutineContext[Job]) throw CancellationException("Download removed")

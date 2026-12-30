@@ -18,6 +18,7 @@ import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.playback.ffmpeg.DirectPlaybackCache
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.storage.AudioSourceProvenanceStore
 import com.metrolist.shared.youtube.playback.PlaybackResource
 import com.russhwolf.settings.MapSettings
 import kotlinx.coroutines.runBlocking
@@ -165,6 +166,13 @@ class UncensoredRussianCacheRefreshTest {
                 assertEquals(KIND_CACHE, updatedEntry!!.kind)
                 assertArrayEquals(newBytes, File(updatedEntry.filePath).readBytes())
                 assertNull(database.dao().cachedAudio("mv_ru_explicit"))
+                val cachedResource =
+                    manager.getCachedPlaybackResource(
+                        SongItem(id = "ru_explicit", title = "Монетка", artists = emptyList(), thumbnail = null, album = null),
+                    )
+                assertNotNull(cachedResource)
+                assertTrue(cachedResource!!.isUncensoredAudio)
+                assertEquals("mv_ru_explicit", cachedResource.musicVideoId)
 
                 assertTrue(ruCleanFile.exists())
                 assertArrayEquals(cleanBytes, File(database.dao().cachedAudio("ru_clean")!!.filePath).readBytes())
@@ -450,5 +458,88 @@ class UncensoredRussianCacheRefreshTest {
             assertTrue(resolver(true).isRussianExplicitSong(track))
             assertNull(resolver(false).findUncensoredVersion(track))
             assertFalse(resolver(false).isRussianExplicitSong(track))
+        }
+
+    @Test
+    fun downloadCachedSongSkipsPromotionOfCensoredRussianCacheWhenOnline() =
+        runBlocking {
+            val context = RuntimeEnvironment.getApplication()
+            val previousSettings = runCatching { Settings.shared }.getOrNull()
+            Settings.replaceSharedForTest(
+                Settings(MapSettings()).apply {
+                    maxSongCacheSize = 64
+                    uncensoredRussianSongs = true
+                },
+            )
+            val database = Room.inMemoryDatabaseBuilder(context, MusicDatabase::class.java).setDriver(AndroidSQLiteDriver()).build()
+            val tempDir = File(context.cacheDir, "ru-download-promote-test-${System.nanoTime()}").apply { mkdirs() }
+            val censoredFile = File(tempDir, "ru_censored.m4a").apply { writeBytes(ByteArray(2048) { 0x11 }) }
+            val uncensoredFile = File(tempDir, "ru_uncensored.m4a").apply { writeBytes(ByteArray(2048) { 0x22 }) }
+            try {
+                val manager = AudioCacheManager(context, database)
+                val censoredSong =
+                    SongItem(
+                        id = "ru_censored",
+                        title = "Монетка",
+                        thumbnail = null,
+                        artists = listOf(ArtistTiny(null, "ЛСП")),
+                        album = null,
+                        isExplicit = true,
+                    )
+                val uncensoredSong = censoredSong.copy(id = "ru_uncensored")
+                for ((song, file) in listOf(censoredSong to censoredFile, uncensoredSong to uncensoredFile)) {
+                    database.dao().upsert(
+                        CachedAudioEntity(
+                            songId = song.id,
+                            title = song.title,
+                            artist = "ЛСП",
+                            filePath = file.path,
+                            mimeType = "audio/mp4",
+                            fileSize = file.length(),
+                            cachedAt = 1,
+                            lastAccessedAt = 1,
+                            cacheLocation = "INTERNAL",
+                            kind = KIND_CACHE,
+                        ),
+                    )
+                }
+                AudioSourceProvenanceStore.record("ru_censored", null, isUncensoredAudio = false, fileSize = 2048L)
+                AudioSourceProvenanceStore.record("ru_uncensored", "mv_uncensored", isUncensoredAudio = true, fileSize = 2048L)
+
+                assertFalse(
+                    manager.downloadCachedSong(
+                        censoredSong,
+                        isConnected = { true },
+                        isRussianExplicit = { true },
+                    ),
+                )
+                assertEquals(KIND_CACHE, database.dao().cachedAudio("ru_censored")?.kind)
+
+                assertTrue(
+                    manager.downloadCachedSong(
+                        censoredSong,
+                        isConnected = { false },
+                        isRussianExplicit = { true },
+                    ),
+                )
+                assertEquals(KIND_DOWNLOAD, database.dao().cachedAudio("ru_censored")?.kind)
+
+                assertTrue(
+                    manager.downloadCachedSong(
+                        uncensoredSong,
+                        isConnected = { true },
+                        isRussianExplicit = { true },
+                    ),
+                )
+                val promoted = manager.getCachedPlaybackResource(uncensoredSong)
+                assertNotNull(promoted)
+                assertTrue(promoted!!.isUncensoredAudio)
+                assertEquals("mv_uncensored", promoted.musicVideoId)
+            } finally {
+                database.close()
+                tempDir.deleteRecursively()
+                File(context.filesDir, "downloads").deleteRecursively()
+                previousSettings?.let(Settings::replaceSharedForTest)
+            }
         }
 }
