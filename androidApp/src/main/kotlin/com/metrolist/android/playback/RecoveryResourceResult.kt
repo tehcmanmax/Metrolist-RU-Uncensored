@@ -37,6 +37,7 @@ internal suspend fun recoverPlaybackResource(
     positionMs: Long = 0L,
     excludedProfiles: Set<String> = emptySet(),
     category: PlaybackFailureCategory = PlaybackFailureClassifier.fromThrowable(failure),
+    keepCanonicalMedia: Boolean = false,
 ): RecoveryResourceResult {
     val localSong = sourceSong.isLocal || videoId.startsWith("local_")
     val failedLocalResource =
@@ -91,7 +92,8 @@ internal suspend fun recoverPlaybackResource(
         } else {
             hints
         }
-    val fallBackToCanonicalTrack = currentResource?.isUncensoredAudio == true
+    val fallBackToCanonicalTrack =
+        keepCanonicalMedia || PlaybackRecoveryPolicy.shouldFallbackFromUncensoredAudio(currentResource, action, category)
     return try {
         val resource =
             withContext(Dispatchers.IO) {

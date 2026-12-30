@@ -49,16 +49,23 @@ suspend fun downloadSabrAudio(
                 val resolver =
                     GlobalYouTubeRepository.streamResolver
                         ?: throw IncompleteAudioDownloadException("SABR download renewal is unavailable")
-                resolver.resolveRemote(
-                    current.videoId,
-                    ContentHints(
-                        wantVideo = false,
-                        sabrFirst = true,
-                        playbackClientOverrideId = current.profileId.removeSuffix("__nopo").removeSuffix("__po"),
-                    ).withStreamCapabilities(allowHls = false, allowSabr = true, allowBoundedRange = true),
-                    quality,
-                    refresh = true,
-                )
+                val renewVideoId = current.sabrBootstrap?.videoId ?: current.musicVideoId ?: current.videoId
+                resolver
+                    .resolveRemote(
+                        renewVideoId,
+                        ContentHints(
+                            wantVideo = false,
+                            sabrFirst = true,
+                            playbackClientOverrideId = current.profileId.removeSuffix("__nopo").removeSuffix("__po"),
+                        ).withStreamCapabilities(allowHls = false, allowSabr = true, allowBoundedRange = true),
+                        quality,
+                        refresh = true,
+                        keepCanonicalMedia = true,
+                    ).copy(
+                        videoId = current.videoId,
+                        musicVideoId = current.musicVideoId,
+                        isUncensoredAudio = current.isUncensoredAudio,
+                    )
             },
         )
     try {

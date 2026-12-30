@@ -19,10 +19,11 @@ internal suspend fun selectDesktopPlaybackResource(
     videoPlaybackEnabled: Boolean,
     forcedClientId: String?,
     showError: Boolean,
+    networkConnected: Boolean = true,
     storedAudio: suspend () -> PlaybackResource?,
     fetchByHints: suspend (ContentHints, Boolean) -> PlaybackResource?,
 ): PlaybackResource? {
-    if (forcedClientId == null) storedAudio()?.let { return it }
+    if (forcedClientId == null && !(synchronizedPlayback && networkConnected)) storedAudio()?.let { return it }
     val wantVideo =
         shouldRequestDesktopVideo(
             showVideoViewer = showVideoViewer,

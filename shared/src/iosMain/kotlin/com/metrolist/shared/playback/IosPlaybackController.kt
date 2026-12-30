@@ -3239,6 +3239,7 @@ internal class IosPlaybackController(
                                             (previousSong?.toContentHints(wantVideo = false) ?: ContentHints())
                                                 .withIosAudioCapabilities(allowHls = !failed.isDirectFile && !failed.isSabr),
                                         category = PlaybackFailureCategory.UNKNOWN,
+                                        sourceVideoId = failed.musicVideoId.takeIf { failed.isUncensoredAudio },
                                     )
                                 }
                             }
@@ -3266,11 +3267,21 @@ internal class IosPlaybackController(
                         val failure = player.audioCaptureFailure?.takeIf { it.resource === resource } ?: break
                         if (!audioRecovery.retry(failure)) break
                         if (failure.shouldExcludeProfile) reportAudioCaptureFailure(failure)
+                        val recoveryAction =
+                            when (failure.category) {
+                                PlaybackFailureCategory.URL_EXPIRED -> PlaybackRecoveryAction.REFRESH_URL
+                                PlaybackFailureCategory.NETWORK -> PlaybackRecoveryAction.INVALIDATE_NETWORK
+                                else -> PlaybackRecoveryAction.RETRY_CLIENT
+                            }
+                        val fallbackCanonical =
+                            keepsCanonicalMedia() ||
+                                PlaybackRecoveryPolicy.shouldFallbackFromUncensoredAudio(resource, recoveryAction, failure.category)
                         resource =
                             resolveAudioResource(
                                 song,
                                 skipCachedAudio = true,
                                 refresh = PlaybackRecoveryPolicy.requiresFreshUrl(failure.category),
+                                keepCanonicalMedia = fallbackCanonical,
                             )
                         currentCoroutineContext().ensureActive()
                         if (generation != requestGeneration || !shouldCommit() || !deviceAudioOutputEnabled) return@launch
@@ -3356,6 +3367,7 @@ internal class IosPlaybackController(
             resource.profileId,
             hints = (song?.toContentHints(wantVideo = false) ?: ContentHints()).withIosAudioCapabilities(),
             category = failure.category,
+            sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
         )
     }
 
@@ -3519,13 +3531,17 @@ internal class IosPlaybackController(
             }
     }
 
+    private fun keepsCanonicalMedia(): Boolean = inListenTogether || deviceConnectRemote?.isActive == true
+
     private suspend fun resolveAudioResource(
         song: SongItem,
         skipCachedAudio: Boolean = false,
         refresh: Boolean = false,
+        keepCanonicalMedia: Boolean = keepsCanonicalMedia(),
     ): PlaybackResource {
         val excludedProfiles = audioRecovery.excludedProfiles(song.id)
-        if (!skipCachedAudio && !refresh && excludedProfiles.isEmpty()) {
+        val bypassCacheForSync = keepCanonicalMedia && PlaybackNetworkStateStore.current.connected
+        if (!skipCachedAudio && !bypassCacheForSync && !refresh && excludedProfiles.isEmpty()) {
             try {
                 audioStorage?.getCachedPlaybackResource(song, allowOpusRemux = iosOpusRemuxSupported)?.let { return it }
             } catch (error: CancellationException) {
@@ -3545,7 +3561,7 @@ internal class IosPlaybackController(
             val hints =
                 song.toContentHints(wantVideo = false).withIosAudioCapabilities(allowHls)
             if (excludedProfiles.isEmpty() && !isRefresh) {
-                resolver.resolve(song.id, hints, requestedQuality, song)
+                resolver.resolve(song.id, hints, requestedQuality, song, keepCanonicalMedia = keepCanonicalMedia)
             } else {
                 resolver.resolveRemote(
                     song.id,
@@ -3554,6 +3570,7 @@ internal class IosPlaybackController(
                     song,
                     refresh = true,
                     excludedProfiles = excludedProfiles,
+                    keepCanonicalMedia = keepCanonicalMedia,
                 )
             }
         }

@@ -1795,10 +1795,14 @@ object PlayerState {
                             failed.profileId,
                             hints,
                             PlaybackFailureCategory.CDN_FORBIDDEN,
+                            sourceVideoId = failed.musicVideoId.takeIf { failed.isUncensoredAudio },
                         )
                         setOf(failed.profileId)
                     }
                 } ?: return@renewal null
+            val keepCanonical =
+                keepsCanonicalMedia() ||
+                    PlaybackRecoveryPolicy.shouldFallbackFromUncensoredAudio(failed, action, PlaybackFailureCategory.CDN_FORBIDDEN)
             resolver.resolveRemote(
                 failed.videoId,
                 hints,
@@ -1806,7 +1810,7 @@ object PlayerState {
                 sourceSong = track,
                 refresh = true,
                 excludedProfiles = excludedProfiles,
-                keepCanonicalMedia = keepsCanonicalMedia(),
+                keepCanonicalMedia = keepCanonical,
             )
         }
 
@@ -1927,6 +1931,7 @@ object PlayerState {
                                 profileId = resource.profileId,
                                 hints = hints,
                                 category = category,
+                                sourceVideoId = resource.musicVideoId.takeIf { resource.isUncensoredAudio },
                             )
                         }
 
@@ -1967,13 +1972,16 @@ object PlayerState {
                                                     failure.playbackPositionMs,
                                                     action,
                                                 )
+                                        val keepCanonical =
+                                            keepsCanonicalMedia() ||
+                                                PlaybackRecoveryPolicy.shouldFallbackFromUncensoredAudio(resource, action, category)
                                         if (excluded.isEmpty()) {
                                             resolver.refresh(
                                                 videoId,
                                                 retryHints,
                                                 playbackAudioQuality(),
                                                 sourceSong = track,
-                                                keepCanonicalMedia = keepsCanonicalMedia(),
+                                                keepCanonicalMedia = keepCanonical,
                                             )
                                         } else {
                                             resolver.resolveRemote(
@@ -1983,7 +1991,7 @@ object PlayerState {
                                                 sourceSong = track,
                                                 refresh = true,
                                                 excludedProfiles = excluded,
-                                                keepCanonicalMedia = keepsCanonicalMedia(),
+                                                keepCanonicalMedia = keepCanonical,
                                             )
                                         }
                                     }
@@ -3452,6 +3460,7 @@ object PlayerState {
             videoPlaybackEnabled = Settings.shared.musicVideoPlaybackEnabled,
             forcedClientId = forcedPlaybackClientId(),
             showError = showError,
+            networkConnected = PlaybackNetworkStateStore.current.connected,
             storedAudio = {
                 withContext(Dispatchers.IO) {
                     val wantVideo =

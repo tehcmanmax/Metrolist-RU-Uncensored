@@ -79,6 +79,21 @@ object PlaybackRecoveryPolicy {
     fun requiresFreshUrl(category: PlaybackFailureCategory): Boolean =
         category == PlaybackFailureCategory.CDN_FORBIDDEN || category == PlaybackFailureCategory.URL_EXPIRED
 
+    fun shouldFallbackFromUncensoredAudio(
+        currentResource: PlaybackResource?,
+        action: PlaybackRecoveryAction,
+        category: PlaybackFailureCategory = PlaybackFailureCategory.UNKNOWN,
+    ): Boolean {
+        if (currentResource?.isUncensoredAudio != true) return false
+        if (action == PlaybackRecoveryAction.RETRY_SAME_URL ||
+            action == PlaybackRecoveryAction.REBUILD_RENDERER ||
+            action == PlaybackRecoveryAction.INVALIDATE_NETWORK
+        ) {
+            return false
+        }
+        return !(action == PlaybackRecoveryAction.REFRESH_URL && category == PlaybackFailureCategory.URL_EXPIRED)
+    }
+
     fun canRecover(failure: PlaybackFailure): Boolean =
         failure.isMediaSourceFailure ||
             failure.category == PlaybackFailureCategory.DECODER ||

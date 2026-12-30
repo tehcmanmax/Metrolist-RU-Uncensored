@@ -63,6 +63,7 @@ interface StreamResolver {
         profileId: String? = null,
         hints: ContentHints = ContentHints(),
         category: PlaybackFailureCategory = PlaybackFailureCategory.UNKNOWN,
+        sourceVideoId: String? = null,
     ) {}
 
     suspend fun reportPlaybackSuccess(
