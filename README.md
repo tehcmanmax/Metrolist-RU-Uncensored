@@ -32,7 +32,7 @@
 
 Неофициальная сборка Metrolist для Android с функцией «Русские песни без цензуры». Она устанавливается рядом с Metrolist и хранит собственные настройки, медиатеку и загрузки. Используется вариант FOSS без отчётов о сбоях и без встроенного обновления.
 
-Скачать последнюю версию: [uncensored-14.1.0-5](https://github.com/tehcmanmax/Metrolist-RU-Uncensored/releases/tag/uncensored-14.1.0-5)
+Скачать последнюю версию: [uncensored-14.2.0-1](https://github.com/tehcmanmax/Metrolist-RU-Uncensored/releases/tag/uncensored-14.2.0-1)
 
 Добавить в Obtainium в один клик: откройте [эту ссылку на телефоне](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https%3A%2F%2Fgithub.com%2Ftehcmanmax%2FMetrolist-RU-Uncensored) с установленным Obtainium. Приложение откроется со страницей добавления, и вы сможете сразу установить сборку.
 
@@ -41,6 +41,9 @@
 - Переключатель «Русские песни без цензуры» в разделе Настройки, Контент. Он включён по умолчанию
 - Проверка пометки Explicit в YouTube Music. Если песня из библиотеки, плейлиста или загрузок потеряла пометку, приложение запрашивает её статус в YouTube Music и при необходимости получает официальный клип
 - Правило 3 секунд: клип заменяет альбомный трек, только если их длительности отличаются не больше чем на 3 секунды. В остальных случаях играет альбомный трек
+- Поиск по обычным видео YouTube, если официального клипа нет. Правило 3 секунд действует и здесь
+- Переключатель "Include songs without an explicit badge" для русских песен без пометки Explicit. Он включён по умолчанию
+- Пункт "Audio source" в меню песни: автоматический выбор, альбомный трек или конкретное видео YouTube
 - Журнал событий: при замене приложение записывает длительность трека и клипа
 - Поиск русских метаданных для треков с латиницей в названии, например "Monetka" от LSP. Язык и регион приложения не меняются
 - Собственные настройки, медиатека и загрузки, отдельные от Metrolist
@@ -153,7 +156,7 @@
 
 An unofficial Android build of Metrolist with the "Uncensored Russian songs" feature. It installs alongside Metrolist and keeps its own settings, library and downloads. It uses the FOSS release variant, which omits crash reporting and the in-app updater.
 
-Download the latest release: [uncensored-14.1.0-5](https://github.com/tehcmanmax/Metrolist-RU-Uncensored/releases/tag/uncensored-14.1.0-5)
+Download the latest release: [uncensored-14.2.0-1](https://github.com/tehcmanmax/Metrolist-RU-Uncensored/releases/tag/uncensored-14.2.0-1)
 
 Add to Obtainium in one tap: open [this link on your phone](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https%3A%2F%2Fgithub.com%2Ftehcmanmax%2FMetrolist-RU-Uncensored) with Obtainium installed. The app opens on the Add App page, and you can install the build from there.
 
@@ -162,6 +165,9 @@ Add to Obtainium in one tap: open [this link on your phone](https://apps.obtaini
 - An "Uncensored Russian songs" toggle in Settings, then Content. It is on by default
 - An explicit badge check with YouTube Music. When a song from the library, a playlist or downloads has lost its explicit flag, the app asks YouTube Music for its status and loads the official video if it is explicit
 - The 3-second rule: the music video replaces the album track only when both lengths differ by no more than 3 seconds. Otherwise the album track plays
+- A search of regular YouTube uploads when no official video matches. The 3-second rule applies here too
+- An "Include songs without an explicit badge" toggle for Russian songs that YouTube Music does not mark explicit. It is on by default
+- An "Audio source" item in the song menu: automatic matching, the album track, or a specific YouTube video
 - An event log: when the app switches audio, it records the track and video lengths
 - Russian metadata lookup for tracks with Latin letters in the title, for example "Monetka" by LSP. The app language and region stay unchanged
 - Its own settings, library and downloads, separate from Metrolist
