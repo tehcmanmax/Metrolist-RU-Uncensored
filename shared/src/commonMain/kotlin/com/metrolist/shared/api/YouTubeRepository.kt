@@ -1937,6 +1937,18 @@ class YouTubeRepository(
         onProgress: (Int) -> Unit = {},
     ) = searchOperations.clearSearchHistory(initialFeedbackTokens, onProgress)
 
+    suspend fun searchYouTubeWebVideos(query: String): List<YouTubeWebVideoCandidate> {
+        if (!PlaybackNetworkStateStore.current.connected || query.isBlank()) return emptyList()
+        return try {
+            searchOperations.searchYouTubeWebVideos(query)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            YtLogger.w(TAG, "YouTube web video search failed type=${e::class.simpleName ?: "unknown"}")
+            emptyList()
+        }
+    }
+
     suspend fun searchFiltered(
         query: String,
         filter: SearchFilter,

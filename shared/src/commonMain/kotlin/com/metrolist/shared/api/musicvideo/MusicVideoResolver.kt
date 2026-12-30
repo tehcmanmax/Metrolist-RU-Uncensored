@@ -1,5 +1,6 @@
 package com.metrolist.shared.api.musicvideo
 
+import com.metrolist.shared.api.YouTubeWebVideoCandidate
 import com.metrolist.shared.model.AlbumPage
 import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.MusicVideoType
@@ -9,6 +10,8 @@ import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.model.YTItem
 import com.metrolist.shared.model.canSwitchToAudioTrack
 import com.metrolist.shared.model.canSwitchToMusicVideo
+import com.metrolist.shared.model.isLive
+import com.metrolist.shared.model.isLiveType
 import com.metrolist.shared.model.isOfficialVideoType
 import com.metrolist.shared.model.isVideoSong
 import com.metrolist.shared.model.isVideoType
@@ -22,6 +25,9 @@ import com.metrolist.shared.youtube.playback.PlaybackEventLog
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
@@ -29,6 +35,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +44,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.long
@@ -98,6 +106,9 @@ class MusicVideoResolver(
     private val onEvictCounterpartCache: (String) -> Unit = { videoId ->
         GlobalYouTubeRepository.instance.evictCounterpartCache(videoId)
     },
+    private val webVideoSearch: suspend (String) -> List<YouTubeWebVideoCandidate> = { query ->
+        GlobalYouTubeRepository.instance.searchYouTubeWebVideos(query)
+    },
     private val settings: Settings = Settings.shared,
     private val clock: Clock = Clock.System,
 ) {
@@ -107,7 +118,13 @@ class MusicVideoResolver(
         val positionMap: CounterpartPositionMap? = null,
     )
 
+    private data class UncensoredCacheEntry(
+        val candidateIds: List<String>,
+        val cachedAtMs: Long,
+    )
+
     private val cache = mutableMapOf<String, CacheEntry>()
+    private val uncensoredCache = mutableMapOf<String, UncensoredCacheEntry>()
     private val authoritativeCache = mutableMapOf<String, Pair<Long, MusicVideoCounterpart>>()
     private val localizedSongs = LinkedHashMap<Pair<Long, String>, SongItem>()
     private val resolvedSongs = LinkedHashMap<String, SongItem>()
@@ -139,6 +156,7 @@ class MusicVideoResolver(
 
     init {
         loadCacheFromDisk()
+        loadUncensoredCacheFromDisk()
     }
 
     private val cyrillicLyrics = linkedMapOf<String, Boolean>()
@@ -164,20 +182,248 @@ class MusicVideoResolver(
         return result
     }
 
-    suspend fun findUncensoredVersion(song: SongItem): SongItem? {
-        if (!isRussianExplicitSong(song)) return uncensoredDecision(song, null, "kept album track: no explicit or Cyrillic match")
+    private data class SourceOutcome<T>(
+        val value: T,
+        val failed: Boolean,
+    )
+
+    private data class UncensoredLookupOutcome(
+        val candidates: List<SongItem>,
+        val hadTransientFailure: Boolean,
+    )
+
+    suspend fun findUncensoredVersion(song: SongItem): SongItem? = findUncensoredVersions(song).firstOrNull()
+
+    suspend fun findUncensoredVersions(
+        song: SongItem,
+        timeoutMs: Long = UNCENSORED_LOOKUP_DEFAULT_TIMEOUT_MS,
+    ): List<SongItem> {
+        if (!isRussianExplicitSong(song)) {
+            uncensoredDecision(song, null, "kept album track: no explicit or Cyrillic match")
+            return emptyList()
+        }
         val duration =
             song.duration?.takeIf { it > 0L } ?: trackMetadata(song.id)?.duration?.takeIf { it > 0L }
-                ?: return uncensoredDecision(song, null, "kept album track: unknown track length")
+                ?: run {
+                    uncensoredDecision(song, null, "kept album track: unknown track length")
+                    return emptyList()
+                }
         val track = song.copy(duration = duration)
-        val video = matchingOfficialAudio(track, duration)
+        val cached = cachedUncensoredCandidates(track, duration)
+        if (cached != null) {
+            val primary = cached.firstOrNull()
+            val message =
+                if (primary == null) {
+                    "kept album track: cached no uncensored match within 3 s of ${duration}s"
+                } else {
+                    "playing cached uncensored source ${primary.id} (${cached.size} candidate(s), track ${duration}s)"
+                }
+            uncensoredDecision(song, primary, message)
+            return cached
+        }
+
+        val generation = cacheMutex.withLock { cacheGeneration }
+        val outcome = resolveUncensoredCandidates(track, duration, timeoutMs)
+        val candidates = outcome.candidates
+        if (candidates.isNotEmpty() || !outcome.hadTransientFailure) {
+            cacheUncensoredCandidates(track.id, candidates, generation)
+        }
+        val primary = candidates.firstOrNull()
         val message =
-            if (video == null) {
-                "kept album track: no matching official video within 3 s of ${duration}s"
-            } else {
-                "playing uncensored music video ${video.id} (track ${duration}s, video ${video.duration}s)"
+            when {
+                primary != null -> {
+                    "playing uncensored source ${primary.id} (${candidates.size} candidate(s), track ${duration}s, source ${primary.duration}s)"
+                }
+
+                outcome.hadTransientFailure -> {
+                    "kept album track: uncensored lookup failed or timed out (not cached)"
+                }
+
+                else -> {
+                    "kept album track: no matching official video or YouTube upload within 3 s of ${duration}s"
+                }
             }
-        return uncensoredDecision(song, video, message)
+        uncensoredDecision(song, primary, message)
+        return candidates
+    }
+
+    private suspend fun resolveUncensoredCandidates(
+        track: SongItem,
+        duration: Long,
+        timeoutMs: Long,
+    ): UncensoredLookupOutcome {
+        val partialMutex = Mutex()
+        var partialOfficial: SongItem? = null
+        val partialVerified = mutableMapOf<Int, SongItem>()
+
+        suspend fun snapshotPartial(): List<SongItem> =
+            partialMutex.withLock {
+                val combined = mutableListOf<SongItem>()
+                val seenIds = mutableSetOf(track.id)
+                partialOfficial?.let { official ->
+                    if (seenIds.add(official.id)) combined += official
+                }
+                for (index in partialVerified.keys.sorted()) {
+                    if (combined.size >= MAX_UNCENSORED_CANDIDATES) break
+                    val candidate = partialVerified[index] ?: continue
+                    if (seenIds.add(candidate.id)) combined += candidate
+                }
+                combined
+            }
+
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
+        val webSearchTimeoutMs = minOf(WEB_SEARCH_TIMEOUT_MS, effectiveTimeoutMs)
+        val verificationTimeoutMs = minOf(WEB_VERIFICATION_TIMEOUT_MS, effectiveTimeoutMs)
+
+        val completed =
+            withTimeoutOrNull(effectiveTimeoutMs) {
+                coroutineScope {
+                    val officialDeferred =
+                        async {
+                            try {
+                                val official = matchingOfficialAudio(track, duration)
+                                if (official != null) {
+                                    partialMutex.withLock { partialOfficial = official }
+                                }
+                                SourceOutcome(official, failed = false)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome<SongItem?>(null, failed = true)
+                            }
+                        }
+                    val webBaseQuery = buildWebSearchQuery(track, uncensoredHint = false)
+                    val webUncensoredQuery = buildWebSearchQuery(track, uncensoredHint = true)
+                    val webBaseDeferred =
+                        async {
+                            try {
+                                val results = withTimeoutOrNull(webSearchTimeoutMs) { webVideoSearch(webBaseQuery) }
+                                if (results == null) {
+                                    SourceOutcome(emptyList(), failed = true)
+                                } else {
+                                    SourceOutcome(results, failed = false)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome(emptyList(), failed = true)
+                            }
+                        }
+                    val webUncensoredDeferred =
+                        async {
+                            try {
+                                val results = withTimeoutOrNull(webSearchTimeoutMs) { webVideoSearch(webUncensoredQuery) }
+                                if (results == null) {
+                                    SourceOutcome(emptyList(), failed = true)
+                                } else {
+                                    SourceOutcome(results, failed = false)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome(emptyList(), failed = true)
+                            }
+                        }
+
+                    val officialOutcome = officialDeferred.await()
+                    val webBaseOutcome = webBaseDeferred.await()
+                    val webUncensoredOutcome = webUncensoredDeferred.await()
+
+                    val official = officialOutcome.value
+                    val rawWebCandidates = (webBaseOutcome.value + webUncensoredOutcome.value).distinctBy { it.videoId }
+                    val rankedWeb =
+                        UncensoredAudioMatcher.rankCandidates(
+                            track = track,
+                            trackDurationSeconds = duration,
+                            candidates = rawWebCandidates,
+                            allowGeneralUploads = track.isMarkedExplicit(),
+                        )
+
+                    val shortlist =
+                        rankedWeb
+                            .filter { it.candidate.videoId != track.id && it.candidate.videoId != official?.id }
+                            .take(MAX_WEB_VERIFICATIONS)
+                    val verificationCompleted =
+                        if (shortlist.isEmpty()) {
+                            true
+                        } else {
+                            withTimeoutOrNull(verificationTimeoutMs) {
+                                coroutineScope {
+                                    shortlist
+                                        .mapIndexed { index, ranked ->
+                                            async {
+                                                val verifiedSong = verifyWebCandidate(ranked.candidate, duration)
+                                                if (verifiedSong != null) {
+                                                    partialMutex.withLock { partialVerified[index] = verifiedSong }
+                                                }
+                                            }
+                                        }.awaitAll()
+                                }
+                                true
+                            } == true
+                        }
+
+                    UncensoredLookupOutcome(
+                        candidates = snapshotPartial(),
+                        hadTransientFailure =
+                            officialOutcome.failed ||
+                                webBaseOutcome.failed ||
+                                webUncensoredOutcome.failed ||
+                                !verificationCompleted,
+                    )
+                }
+            }
+
+        return completed ?: UncensoredLookupOutcome(candidates = snapshotPartial(), hadTransientFailure = true)
+    }
+
+    private suspend fun verifyWebCandidate(
+        candidate: YouTubeWebVideoCandidate,
+        trackDuration: Long,
+    ): SongItem? {
+        val metadata =
+            try {
+                withTimeoutOrNull(LOCALIZED_METADATA_TIMEOUT_MS) { songLookup(candidate.videoId) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+        if (metadata != null) {
+            // Auto-generated Art Tracks carry the same censored album recording.
+            if (parseMusicVideoType(metadata.musicVideoType) == MusicVideoType.ATV) return null
+            if (metadata.isLive || isLiveType(metadata.musicVideoType)) return null
+            val verifiedDuration = metadata.duration?.takeIf { it > 0L } ?: candidate.durationSeconds
+            val normalized = metadata.copy(duration = verifiedDuration)
+            return normalized.takeIf { it.durationMatches(trackDuration) }
+        }
+        // Unverified Official Artist Channel rows can be Art Tracks when queue lookup is unavailable.
+        if (candidate.isOfficialArtistChannel) return null
+        val duration = candidate.durationSeconds?.takeIf { it > 0L } ?: return null
+        if (abs(duration - trackDuration) > UNCENSORED_VERSION_MAX_DURATION_DIFF_SECONDS) return null
+        return SongItem(
+            id = candidate.videoId,
+            title = candidate.title,
+            thumbnail = null,
+            artists = listOf(ArtistTiny(candidate.ownerChannelId, candidate.ownerName)),
+            album = null,
+            duration = duration,
+            musicVideoType = "MUSIC_VIDEO_TYPE_UGC",
+        )
+    }
+
+    private fun buildWebSearchQuery(
+        song: SongItem,
+        uncensoredHint: Boolean,
+    ): String {
+        val artistPart =
+            song.artists
+                .map { it.name.trim() }
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString(" ")
+        val base = listOf(artistPart, song.title.trim()).filter { it.isNotBlank() }.joinToString(" ")
+        return if (uncensoredHint) "$base без цензуры" else base
     }
 
     private suspend fun matchingOfficialAudio(
@@ -576,6 +822,7 @@ class MusicVideoResolver(
         cacheMutex.withLock {
             cacheGeneration++
             cache.entries.removeAll { it.key == buildCacheKey(song) || it.value.videoId == song.id }
+            uncensoredCache.entries.removeAll { it.key == song.id || song.id in it.value.candidateIds }
             cyrillicLyrics.remove(song.id)
             authoritativeCache.remove(song.id)
             localizedSongs.keys.removeAll { it.second == song.id }
@@ -589,6 +836,7 @@ class MusicVideoResolver(
             inFlight.remove(song.id)?.let { if (!it.isCompleted) it.complete(MusicVideoResult.Error) }
         }
         saveCacheToDisk()
+        saveUncensoredCacheToDisk()
     }
 
     suspend fun getCacheEntryCount(): Int = cacheMutex.withLock { cache.size }
@@ -603,6 +851,7 @@ class MusicVideoResolver(
         cacheMutex.withLock {
             cacheGeneration++
             cache.clear()
+            uncensoredCache.clear()
             authoritativeCache.clear()
             localizedSongs.clear()
             resolvedSongs.clear()
@@ -614,6 +863,7 @@ class MusicVideoResolver(
             inFlight.values.forEach { if (!it.isCompleted) it.complete(MusicVideoResult.Error) }
             inFlight.clear()
             settings.musicVideoCacheJson = "{}"
+            settings.uncensoredAudioCacheJson = "{}"
         }
         YtLogger.d(TAG, "media link cache cleared")
     }
@@ -773,6 +1023,107 @@ class MusicVideoResolver(
             entry.positionMap?.let { put("p", json.encodeToJsonElement(it)) }
         }
 
+    private suspend fun cachedUncensoredCandidates(
+        track: SongItem,
+        duration: Long,
+    ): List<SongItem>? {
+        val entry =
+            cacheMutex.withLock {
+                evictExpiredUncensoredLocked()
+                uncensoredCache[track.id]
+            } ?: return null
+        if (entry.candidateIds.isEmpty()) return emptyList()
+        return entry.candidateIds.map { candidateId ->
+            cacheMutex.withLock { resolvedSongs[candidateId] }
+                ?: track.copy(id = candidateId, duration = duration, musicVideoType = "MUSIC_VIDEO_TYPE_UGC")
+        }
+    }
+
+    private suspend fun cacheUncensoredCandidates(
+        songId: String,
+        candidates: List<SongItem>,
+        generation: Long,
+    ) {
+        cacheMutex.withLock {
+            if (generation != cacheGeneration) return
+            uncensoredCache[songId] = UncensoredCacheEntry(candidates.map { it.id }, clock.nowMs())
+            for (candidate in candidates) {
+                resolvedSongs.remove(candidate.id)
+                resolvedSongs[candidate.id] = candidate
+                while (resolvedSongs.size > CACHE_MAX_ENTRIES) {
+                    resolvedSongs.remove(resolvedSongs.keys.first())
+                }
+            }
+            evictExpiredUncensoredLocked()
+        }
+        saveUncensoredCacheToDisk()
+    }
+
+    private fun evictExpiredUncensoredLocked() {
+        val nowMs = clock.nowMs()
+        val iterator = uncensoredCache.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next().value
+            val ttlMs = if (entry.candidateIds.isNotEmpty()) UNCENSORED_CACHE_FOUND_TTL_MS else UNCENSORED_CACHE_NEGATIVE_TTL_MS
+            if (nowMs - entry.cachedAtMs > ttlMs) iterator.remove()
+        }
+        while (uncensoredCache.size > CACHE_MAX_ENTRIES) {
+            val oldestKey = uncensoredCache.minByOrNull { (_, entry) -> entry.cachedAtMs }?.key ?: return
+            uncensoredCache.remove(oldestKey)
+        }
+    }
+
+    private suspend fun saveUncensoredCacheToDisk() {
+        try {
+            cacheMutex.withLock {
+                val map =
+                    buildJsonObject {
+                        put(CACHE_SCHEMA_KEY, UNCENSORED_CACHE_SCHEMA_VERSION)
+                        for ((key, entry) in uncensoredCache) {
+                            put(
+                                key,
+                                buildJsonObject {
+                                    put("ids", JsonArray(entry.candidateIds.map(::JsonPrimitive)))
+                                    put("t", entry.cachedAtMs)
+                                },
+                            )
+                        }
+                    }
+                settings.uncensoredAudioCacheJson = json.encodeToString(JsonObject(map))
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            YtLogger.w(TAG, "failed to persist uncensored audio cache (${e::class.simpleName})")
+        }
+    }
+
+    private fun loadUncensoredCacheFromDisk() {
+        try {
+            val raw = settings.uncensoredAudioCacheJson
+            if (raw.isBlank() || raw == "{}") return
+            val obj = json.parseToJsonElement(raw).jsonObject
+            if (obj[CACHE_SCHEMA_KEY]?.jsonPrimitive?.contentOrNull != UNCENSORED_CACHE_SCHEMA_VERSION) {
+                settings.uncensoredAudioCacheJson = "{}"
+                return
+            }
+            for ((key, value) in obj) {
+                if (key == CACHE_SCHEMA_KEY) continue
+                val entryObj = value as? JsonObject ?: continue
+                val ids =
+                    entryObj["ids"]
+                        ?.jsonArray
+                        ?.mapNotNull { it.jsonPrimitive.contentOrNull?.takeIf(String::isNotBlank) }
+                        .orEmpty()
+                val cachedAtMs = entryObj["t"]?.jsonPrimitive?.longOrNull ?: 0L
+                uncensoredCache[key] = UncensoredCacheEntry(ids, cachedAtMs)
+            }
+            evictExpiredUncensoredLocked()
+        } catch (e: Exception) {
+            YtLogger.w(TAG, "failed to load uncensored audio cache (${e::class.simpleName})")
+        }
+    }
+
     private fun loadCacheFromDisk() {
         try {
             val raw = settings.musicVideoCacheJson
@@ -853,8 +1204,16 @@ class MusicVideoResolver(
         private const val CACHE_NEGATIVE_TTL_MS = 7L * 24 * 60 * 60 * 1000
         private const val CACHE_MAX_ENTRIES = 200
         private const val LOCALIZED_METADATA_TIMEOUT_MS = 2_000L
+        private const val UNCENSORED_LOOKUP_DEFAULT_TIMEOUT_MS = 5_000L
+        private const val WEB_SEARCH_TIMEOUT_MS = 2_500L
+        private const val WEB_VERIFICATION_TIMEOUT_MS = 1_800L
         private const val MAX_DUPLICATE_LOOKUPS = 3
+        private const val MAX_WEB_VERIFICATIONS = 4
+        private const val MAX_UNCENSORED_CANDIDATES = 3
         private const val UNCENSORED_VERSION_MAX_DURATION_DIFF_SECONDS = 3L
+        private const val UNCENSORED_CACHE_FOUND_TTL_MS = 14L * 24 * 60 * 60 * 1000
+        private const val UNCENSORED_CACHE_NEGATIVE_TTL_MS = 3L * 24 * 60 * 60 * 1000
+        private const val UNCENSORED_CACHE_SCHEMA_VERSION = "1"
         private const val TRACK_CACHE_TTL_MS = 5L * 60 * 1000
         private const val TRACK_NOT_FOUND_TTL_MS = 7L * 24 * 60 * 60 * 1000
         private const val CACHE_SCHEMA_KEY = "_schema"

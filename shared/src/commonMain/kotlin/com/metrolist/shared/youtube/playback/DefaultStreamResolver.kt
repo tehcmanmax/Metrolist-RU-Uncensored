@@ -711,33 +711,40 @@ class DefaultStreamResolver(
         excludedProfiles: Set<String>,
         allowUncensoredVersion: Boolean,
     ): PlaybackResource {
-        val uncensoredVersion =
+        val uncensoredCandidates =
             if (allowUncensoredVersion && !hints.wantVideo && sourceSong != null) {
                 try {
-                    // Leave the album track enough of the resolve deadline when the lookup is slow.
-                    withTimeoutOrNull(UNCENSORED_LOOKUP_TIMEOUT_MS) { musicVideoResolver?.findUncensoredVersion(sourceSong) }
+                    // Let MusicVideoResolver enforce its lookup budget first so completed matches survive secondary timeouts.
+                    withTimeoutOrNull(UNCENSORED_LOOKUP_TIMEOUT_MS + 500L) {
+                        musicVideoResolver?.findUncensoredVersions(sourceSong, timeoutMs = UNCENSORED_LOOKUP_TIMEOUT_MS)
+                    }.orEmpty()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    null
+                    emptyList()
                 }
             } else {
-                null
+                emptyList()
             }
 
         suspend fun extract(version: SongItem?) =
             resolveExtraction(videoId, hints, audioQuality, sourceSong, sessionFingerprint, excludedProfiles, version)
-        if (uncensoredVersion == null) return extract(null)
-        // A cached music video can become unavailable or stall while the album track still plays.
+        if (uncensoredCandidates.isEmpty()) return extract(null)
+        // Try ranked uncensored candidates within one shared extraction budget before falling back to the album track.
+        val extractionDeadlineMs = Clock.System.now().toEpochMilliseconds() + UNCENSORED_EXTRACTION_TIMEOUT_MS
         val uncensored =
-            try {
-                withTimeoutOrNull(UNCENSORED_EXTRACTION_TIMEOUT_MS) { extract(uncensoredVersion) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                YtLogger.w(TAG, "uncensored music video failed type=${e::class.simpleName ?: "unknown"}; retrying the album track")
-                null
-            }
+            extractFirstUncensoredCandidate(
+                candidates = uncensoredCandidates,
+                deadlineMs = extractionDeadlineMs,
+                nowMs = { Clock.System.now().toEpochMilliseconds() },
+                extract = { candidate -> extract(candidate) },
+                onCandidateFailure = { candidate, error ->
+                    YtLogger.w(
+                        TAG,
+                        "uncensored source ${candidate.id} failed type=${error::class.simpleName ?: "unknown"}; trying next",
+                    )
+                },
+            )
         return uncensored ?: extract(null)
     }
 
@@ -1592,3 +1599,27 @@ internal fun resolveFailureVideoId(
     sourceVideoId?.takeIf { it.isNotBlank() }
         ?: lastExtractedVideoId?.takeUnless { wantVideo }
         ?: videoId
+
+internal suspend fun <T> extractFirstUncensoredCandidate(
+    candidates: List<SongItem>,
+    deadlineMs: Long,
+    nowMs: () -> Long,
+    extract: suspend (SongItem) -> T?,
+    onCandidateFailure: (SongItem, Exception) -> Unit = { _, _ -> },
+): T? {
+    for (candidate in candidates) {
+        val remainingMs = deadlineMs - nowMs()
+        if (remainingMs <= 0L) break
+        val resolved =
+            try {
+                withTimeoutOrNull(remainingMs) { extract(candidate) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                onCandidateFailure(candidate, e)
+                null
+            }
+        if (resolved != null) return resolved
+    }
+    return null
+}
