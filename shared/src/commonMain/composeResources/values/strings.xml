@@ -736,6 +736,36 @@
     <string name="uncensored_russian_include_unbadged">Include songs without an explicit badge</string>
     <!-- Translators: Supporting text beneath the sub-setting for Russian songs without an explicit badge. -->
     <string name="uncensored_russian_include_unbadged_desc">Check Russian songs even when YouTube Music does not mark them explicit</string>
+    <!-- Translators: Menu action to choose which audio source plays for a song. -->
+    <string name="audio_source">Audio source</string>
+    <!-- Translators: Supporting description for the audio source menu action. -->
+    <string name="audio_source_desc">Choose automatic matching, the album track, or a specific YouTube video</string>
+    <!-- Translators: Option in the audio source picker to use automatic uncensored matching. -->
+    <string name="audio_source_automatic">Automatic</string>
+    <!-- Translators: Description for automatic mode in the audio source picker. -->
+    <string name="audio_source_automatic_desc">Use the Uncensored Russian songs setting</string>
+    <!-- Translators: Option in the audio source picker to force the original album track. -->
+    <string name="audio_source_original">Original album track</string>
+    <!-- Translators: Description for original album track mode in the audio source picker. -->
+    <string name="audio_source_original_desc">Always play the original YouTube Music track</string>
+    <!-- Translators: Section heading for search candidates in the audio source picker. -->
+    <string name="audio_source_candidates">YouTube videos</string>
+    <!-- Translators: Label for the text field where the user can paste a YouTube video URL or ID. -->
+    <string name="audio_source_custom_label">YouTube URL or video ID</string>
+    <!-- Translators: Button label to verify and pin the entered YouTube URL or video ID. -->
+    <string name="audio_source_pin_custom">Use video</string>
+    <!-- Translators: Error shown when a pasted YouTube URL or video ID is invalid or unavailable. -->
+    <string name="audio_source_invalid_video">Enter a valid non-live YouTube video URL or ID</string>
+    <!-- Translators: Label shown in song details when a pinned video is active. -->
+    <string name="audio_source_status_pinned">Pinned video (%1$s)</string>
+    <!-- Translators: Label shown in song details when an automatic uncensored match is active. -->
+    <string name="audio_source_status_uncensored">Uncensored video (%1$s)</string>
+    <!-- Translators: Label shown in song details when the album track is playing. -->
+    <string name="audio_source_status_album">Original album track</string>
+    <!-- Translators: Notice shown when a candidate video differs in length from the album track. -->
+    <string name="audio_source_duration_warning">Lyrics and resume timing may drift when the length differs</string>
+    <!-- Translators: Notice shown in the audio source picker when a song is already downloaded offline. -->
+    <string name="audio_source_downloaded_notice">Offline download stays unchanged. Re-download after changing source to replace the saved file</string>
 
     <!-- Translators: Imperative action label for backup in the Backup & Restore. -->
     <string name="action_backup">Back up</string>

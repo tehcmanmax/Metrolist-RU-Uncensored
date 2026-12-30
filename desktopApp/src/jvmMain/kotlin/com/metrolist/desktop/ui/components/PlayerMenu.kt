@@ -114,6 +114,7 @@ import com.metrolist.shared.ui.menu.MediaContextMenu
 import com.metrolist.shared.ui.menu.albumNavigationMenuAction
 import com.metrolist.shared.ui.menu.artistLinksText
 import com.metrolist.shared.ui.menu.artistNavigationMenuAction
+import com.metrolist.shared.ui.menu.audioSourceMenuAction
 import com.metrolist.shared.ui.menu.blockArtistMenuAction
 import com.metrolist.shared.ui.menu.dislikeMenuAction
 import com.metrolist.shared.ui.menu.equalizerMenuAction
@@ -637,6 +638,7 @@ fun PlayerMenuPanel(
                 listOfNotNull(
                     equalizerMenuAction(onOpen = { showEqualizer = true }),
                     tempoPitchMenuAction(varispeed) { showTempoPitch = true },
+                    audioSourceMenuAction(currentTrack, onDismiss),
                     onShowDetailsDialog?.let { action ->
                         PlayerMenuAction(
                             MetrolistIcons.Outlined.Info,

@@ -103,6 +103,7 @@ import com.metrolist.shared.playback.songsShareAlbum
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
 import com.metrolist.shared.playlist.PlaylistSave
 import com.metrolist.shared.scrobble.ScrobbleManager
+import com.metrolist.shared.settings.AudioSourceOverrides
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
@@ -1215,6 +1216,92 @@ object PlayerState {
         video.restoreOriginalAudioSource()
     }
 
+    private fun isDesktopAudioOverrideReloadAllowed(): Boolean =
+        !video.isVideoActive &&
+            !video.isVideoResolving &&
+            !castManager.state.value.isConnected &&
+            !keepsCanonicalMedia()
+
+    private fun onAudioSourceOverridesChanged(changedSongIds: Set<String>) {
+        scope.launch(Dispatchers.Main) {
+            for (songId in changedSongIds) {
+                GlobalYouTubeRepository.streamResolver?.clearPlaybackFailures(songId)
+            }
+            if (!PlaybackNetworkStateStore.current.connected) return@launch
+            val activeSong = player.currentSong.value
+            val nonCurrentIds = changedSongIds.filterTo(mutableSetOf()) { it != activeSong?.id }
+            if (nonCurrentIds.isNotEmpty()) {
+                scope.launch(Dispatchers.IO) {
+                    val cacheableIds = nonCurrentIds.filterTo(mutableSetOf()) { !DownloadManager.isDownloaded(it) }
+                    cacheableIds.forEach(DirectPlaybackCache::discard)
+                    if (cacheableIds.isNotEmpty()) SongCacheManager.removeSongsFromCache(cacheableIds)
+                }
+            }
+            if (activeSong != null && activeSong.id in changedSongIds && isDesktopAudioOverrideReloadAllowed()) {
+                reloadActiveSongForAudioSourceOverride(activeSong)
+            }
+        }
+    }
+
+    private fun reloadActiveSongForAudioSourceOverride(activeSong: SongItem) {
+        val generation = uncensoredToggleGeneration.incrementAndGet()
+        uncensoredToggleJob?.cancel()
+        automaticCacheJob?.cancel()
+        automaticCacheJob = null
+        preCacheJob?.cancel()
+        preCacheJob = null
+        transitions.cancel()
+        val instanceId = player.currentPlaybackInstanceId
+        val transitionGen = playbackTransitionGeneration
+        uncensoredToggleJob =
+            scope.launch(Dispatchers.IO) {
+                if (DownloadManager.isDownloaded(activeSong.id) || !PlaybackNetworkStateStore.current.connected) {
+                    return@launch
+                }
+                val quality =
+                    try {
+                        AudioQuality.valueOf(Settings.shared.audioQuality)
+                    } catch (_: Exception) {
+                        AudioQuality.AUTO
+                    }
+                val hints = activeSong.toContentHints().copy(wantVideo = false)
+                val fresh =
+                    try {
+                        GlobalYouTubeRepository.streamResolver?.resolveRemote(
+                            activeSong.id,
+                            hints,
+                            quality,
+                            sourceSong = activeSong,
+                            refresh = true,
+                        )
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        null
+                    } ?: return@launch
+                if (uncensoredToggleGeneration.get() != generation) return@launch
+                SongCacheManager.prepareCurrentSongForUncensoredReload(activeSong.id)
+                withContext(Dispatchers.Main) {
+                    fun canCommit(): Boolean =
+                        uncensoredToggleGeneration.get() == generation &&
+                            playbackTransitionGeneration == transitionGen &&
+                            player.currentSong.value?.id == activeSong.id &&
+                            player.currentPlaybackInstanceId == instanceId &&
+                            isDesktopAudioOverrideReloadAllowed()
+
+                    if (canCommit()) {
+                        player.prepareAndPlay(
+                            song = activeSong,
+                            resource = fresh,
+                            positionMs = player.currentPlaybackPositionMs(),
+                            resumePlayback = player.wantsPlayback,
+                            shouldCommit = ::canCommit,
+                        )
+                    }
+                }
+            }
+    }
+
     fun onUncensoredRussianSongsChanged(
         enabled: Boolean,
         includeUnbadgedInRefresh: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
@@ -1612,6 +1699,16 @@ object PlayerState {
                     scope.launch { AppState.snackbarHostState.showSnackbar(getString(Res.string.sponsorblock_skipped)) }
                 },
             )
+        }
+        scope.launch {
+            var lastOverrides = Settings.shared.audioSourceOverrides
+            snapshotFlow { Settings.shared.audioSourceOverridesJson }.distinctUntilChanged().collect {
+                val updated = Settings.shared.audioSourceOverrides
+                val changedIds = AudioSourceOverrides.changedSongIds(lastOverrides, updated)
+                lastOverrides = updated
+                if (changedIds.isEmpty()) return@collect
+                onAudioSourceOverridesChanged(changedIds)
+            }
         }
         scope.launch {
             snapshotFlow { Settings.shared.songCacheEnabled }.distinctUntilChanged().collect { enabled ->

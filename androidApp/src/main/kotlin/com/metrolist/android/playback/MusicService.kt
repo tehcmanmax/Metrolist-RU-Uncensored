@@ -149,6 +149,7 @@ import com.metrolist.shared.playback.shouldSkipAfterPlaybackFailure
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
 import com.metrolist.shared.scrobble.ScrobbleManager
 import com.metrolist.shared.scrobble.ScrobbleSessions
+import com.metrolist.shared.settings.AudioSourceOverrides
 import com.metrolist.shared.settings.AutomotiveSongPlaybackMode
 import com.metrolist.shared.settings.BlockedContent
 import com.metrolist.shared.settings.MusicVideoQuality
@@ -1704,6 +1705,16 @@ class MusicService :
                 },
                 onSkipped = { PlaybackSnackbarEvents.emit(getString(R.string.sponsorblock_skipped)) },
             )
+        }
+        serviceScope.launch {
+            var lastOverrides = Settings.shared.audioSourceOverrides
+            snapshotFlow { Settings.shared.audioSourceOverridesJson }.distinctUntilChanged().collect {
+                val updated = Settings.shared.audioSourceOverrides
+                val changedIds = AudioSourceOverrides.changedSongIds(lastOverrides, updated)
+                lastOverrides = updated
+                if (changedIds.isEmpty()) return@collect
+                onAudioSourceOverridesChanged(changedIds)
+            }
         }
         serviceScope.launch {
             releaseIdleTokenProvider(player.wantsPlaybackState, isPlaybackLoading, tokenProvider)
@@ -3674,6 +3685,103 @@ class MusicService :
     fun setVideoMode(wantVideo: Boolean) = videoMode.setVideoMode(wantVideo)
 
     fun changeMusicVideoResolution(quality: MusicVideoQuality) = videoMode.changeMusicVideoResolution(quality)
+
+    private fun isLocalAudioOverrideReloadAllowed(): Boolean =
+        !videoMode.isVideoModeActive.value &&
+            !videoMode.isVideoModeResolving.value &&
+            !castManager.state.value.isConnected &&
+            !AndroidListenTogetherManager.isGuestPlaybackLocked &&
+            !AndroidDeviceConnect.manager.remote.isActive &&
+            !AndroidDeviceConnect.manager.remote.willStartRemotePlayback
+
+    private fun onAudioSourceOverridesChanged(changedSongIds: Set<String>) {
+        serviceScope.launch(Dispatchers.Main) {
+            for (songId in changedSongIds) {
+                streamResolver.clearPlaybackFailures(songId)
+            }
+            if (!PlaybackNetworkStateStore.current.connected) return@launch
+            val currentSong = player.currentSong.value
+            val nonCurrentIds = changedSongIds.filter { it != currentSong?.id }
+            if (nonCurrentIds.isNotEmpty()) {
+                serviceScope.launch(Dispatchers.IO) {
+                    for (songId in nonCurrentIds) {
+                        if (!audioCacheManager.isDownloaded(songId)) {
+                            audioCacheManager.prepareCurrentSongForUncensoredReload(songId)
+                        }
+                    }
+                }
+            }
+            if (currentSong != null && currentSong.id in changedSongIds && isLocalAudioOverrideReloadAllowed()) {
+                reloadCurrentSongForAudioSourceOverride(currentSong)
+            }
+        }
+    }
+
+    private fun reloadCurrentSongForAudioSourceOverride(currentSong: SongItem) {
+        val generation = uncensoredToggleGeneration.incrementAndGet()
+        uncensoredToggleJob?.cancel()
+        transitions.cancelNextTrackPreload()
+        transitions.cancelSongCache()
+        transitions.cancelForwardPreCache()
+        transitions.cancelAndroidCrossfade()
+        val instanceId = player.currentPlaybackInstanceId
+        val requestId = player.latestQueuePlaybackRequestId
+        uncensoredToggleJob =
+            serviceScope.launch(Dispatchers.IO) {
+                if (audioCacheManager.isDownloaded(currentSong.id) || !PlaybackNetworkStateStore.current.connected) {
+                    return@launch
+                }
+                val freshResource = resolveOverrideResource(currentSong) ?: return@launch
+                if (uncensoredToggleGeneration.get() != generation) return@launch
+                audioCacheManager.prepareCurrentSongForUncensoredReload(currentSong.id)
+                commitAudioSourceOverrideResource(currentSong, freshResource, generation, instanceId, requestId)
+            }
+    }
+
+    private suspend fun resolveOverrideResource(song: SongItem): PlaybackResource? =
+        try {
+            streamResolver.resolveRemote(
+                song.id,
+                song.toAndroidContentHints(wantVideo = false),
+                playbackAudioQuality(),
+                sourceSong = song,
+                refresh = true,
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Timber.tag(TAG).w(e, "Could not reload song after audio source change songId=%s", song.id)
+            null
+        }
+
+    private suspend fun commitAudioSourceOverrideResource(
+        currentSong: SongItem,
+        freshResource: PlaybackResource,
+        generation: Long,
+        instanceId: Long?,
+        requestId: Long,
+    ) {
+        withContext(Dispatchers.Main) {
+            fun canCommit(): Boolean =
+                uncensoredToggleGeneration.get() == generation &&
+                    player.currentSong.value?.id == currentSong.id &&
+                    player.currentPlaybackInstanceId == instanceId &&
+                    player.latestQueuePlaybackRequestId == requestId &&
+                    isLocalAudioOverrideReloadAllowed()
+
+            if (canCommit()) {
+                player.prepareAndPlay(
+                    song = currentSong,
+                    resource = freshResource,
+                    positionMs = player.getRealtimePositionMs(),
+                    resumePlayback = player.wantsPlayback,
+                    positionMsProvider = player::getRealtimePositionMs,
+                    playWhenReadyProvider = { player.wantsPlayback },
+                    shouldCommit = ::canCommit,
+                )
+            }
+        }
+    }
 
     fun onUncensoredRussianSongsChanged(
         enabled: Boolean,

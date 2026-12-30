@@ -237,6 +237,7 @@ import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.listentogether.ListenTogetherGlobalEvents
 import com.metrolist.shared.ui.localizedYouTubeRequestError
+import com.metrolist.shared.ui.menu.AudioSourcePickerHost
 import com.metrolist.shared.ui.menu.ContentUndoHintsSnackbar
 import com.metrolist.shared.ui.menu.HiddenHomeItemsSnackbar
 import com.metrolist.shared.ui.menu.settingsPage
@@ -2340,6 +2341,7 @@ fun MobileApp(
                             )
                         }
                     }
+                    AudioSourcePickerHost()
                     if (expandedPlayerVisible) {
                         PlaylistSnackbarHost(
                             hostState = snackbarHostState,

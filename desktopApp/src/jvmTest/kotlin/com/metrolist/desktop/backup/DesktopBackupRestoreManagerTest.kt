@@ -8,6 +8,7 @@ import com.metrolist.shared.backup.BACKUP_SETTINGS_ENTRY
 import com.metrolist.shared.backup.BackupArchiveLimits
 import com.metrolist.shared.backup.BackupManifest
 import com.metrolist.shared.backup.BackupPlatform
+import com.metrolist.shared.constants.AudioSourceOverridesJsonKey
 import com.metrolist.shared.db.StoredHistoryPlay
 import com.metrolist.shared.db.entities.Event
 import com.metrolist.shared.db.entities.SongEntity
@@ -349,6 +350,53 @@ class DesktopBackupRestoreManagerTest {
         assertTrue(DesktopBackupRestoreManager.stageRestore(archive).isFailure)
         assertFalse(DesktopBackupRestoreManager.applyPendingRestore(settings) { emptyList() })
         assertEquals("別名", Json.decodeFromString<Map<String, String>>(settings.artistNameAliasesJson)["artist"])
+    }
+
+    @Test
+    fun backupRestoreClearsStaleAudioSourceOverridesAndRejectsMalformedOverrides() {
+        val archive = File(root, "audio-source-overrides.zip")
+
+        fun writeSettings(entries: List<PortableSetting>) {
+            ZipOutputStream(archive.outputStream()).use { zip ->
+                zip.putNextEntry(ZipEntry(BACKUP_SETTINGS_ENTRY))
+                zip.write(Json.encodeToString(PortableSettings(entries = entries)).encodeToByteArray())
+                zip.closeEntry()
+            }
+        }
+
+        writeSettings(
+            listOf(
+                PortableSetting(
+                    key = AudioSourceOverridesJsonKey,
+                    type = SettingType.STRING,
+                    value = """{"24W0OiP-tzc":"Kzj06DFbS38","k9VITdaYSOY":""}""",
+                ),
+            ),
+        )
+        DesktopBackupRestoreManager.stageRestore(archive).getOrThrow()
+        val settings = Settings(PropertiesSettings(Properties()))
+        settings.audioSourceOverridesJson = """{"staleSong01":"oldVideo001"}"""
+        assertTrue(DesktopBackupRestoreManager.applyPendingRestore(settings) { emptyList() })
+        assertEquals(
+            mapOf("24W0OiP-tzc" to "Kzj06DFbS38", "k9VITdaYSOY" to ""),
+            settings.audioSourceOverrides,
+        )
+
+        writeSettings(emptyList())
+        DesktopBackupRestoreManager.stageRestore(archive).getOrThrow()
+        assertTrue(DesktopBackupRestoreManager.applyPendingRestore(settings) { emptyList() })
+        assertEquals(emptyMap(), settings.audioSourceOverrides)
+
+        writeSettings(
+            listOf(
+                PortableSetting(
+                    key = AudioSourceOverridesJsonKey,
+                    type = SettingType.STRING,
+                    value = """{"24W0OiP-tzc":"24W0OiP-tzc"}""",
+                ),
+            ),
+        )
+        assertTrue(DesktopBackupRestoreManager.stageRestore(archive).isFailure)
     }
 
     @Test
