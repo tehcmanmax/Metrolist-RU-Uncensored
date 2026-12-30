@@ -26,6 +26,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -181,9 +182,22 @@ class MusicVideoResolver(
         return result
     }
 
+    private data class SourceOutcome<T>(
+        val value: T,
+        val failed: Boolean,
+    )
+
+    private data class UncensoredLookupOutcome(
+        val candidates: List<SongItem>,
+        val hadTransientFailure: Boolean,
+    )
+
     suspend fun findUncensoredVersion(song: SongItem): SongItem? = findUncensoredVersions(song).firstOrNull()
 
-    suspend fun findUncensoredVersions(song: SongItem): List<SongItem> {
+    suspend fun findUncensoredVersions(
+        song: SongItem,
+        timeoutMs: Long = UNCENSORED_LOOKUP_DEFAULT_TIMEOUT_MS,
+    ): List<SongItem> {
         if (!isRussianExplicitSong(song)) {
             uncensoredDecision(song, null, "kept album track: no explicit or Cyrillic match")
             return emptyList()
@@ -209,14 +223,25 @@ class MusicVideoResolver(
         }
 
         val generation = cacheMutex.withLock { cacheGeneration }
-        val candidates = resolveUncensoredCandidates(track, duration)
-        cacheUncensoredCandidates(track.id, candidates, generation)
+        val outcome = resolveUncensoredCandidates(track, duration, timeoutMs)
+        val candidates = outcome.candidates
+        if (candidates.isNotEmpty() || !outcome.hadTransientFailure) {
+            cacheUncensoredCandidates(track.id, candidates, generation)
+        }
         val primary = candidates.firstOrNull()
         val message =
-            if (primary == null) {
-                "kept album track: no matching official video or YouTube upload within 3 s of ${duration}s"
-            } else {
-                "playing uncensored source ${primary.id} (${candidates.size} candidate(s), track ${duration}s, source ${primary.duration}s)"
+            when {
+                primary != null -> {
+                    "playing uncensored source ${primary.id} (${candidates.size} candidate(s), track ${duration}s, source ${primary.duration}s)"
+                }
+
+                outcome.hadTransientFailure -> {
+                    "kept album track: uncensored lookup failed or timed out (not cached)"
+                }
+
+                else -> {
+                    "kept album track: no matching official video or YouTube upload within 3 s of ${duration}s"
+                }
             }
         uncensoredDecision(song, primary, message)
         return candidates
@@ -225,67 +250,132 @@ class MusicVideoResolver(
     private suspend fun resolveUncensoredCandidates(
         track: SongItem,
         duration: Long,
-    ): List<SongItem> =
-        coroutineScope {
-            val officialDeferred =
-                async {
-                    try {
-                        matchingOfficialAudio(track, duration)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        null
-                    }
-                }
-            val webBaseQuery = buildWebSearchQuery(track, uncensoredHint = false)
-            val webUncensoredQuery = buildWebSearchQuery(track, uncensoredHint = true)
-            val webBaseDeferred =
-                async {
-                    try {
-                        webVideoSearch(webBaseQuery)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
-            val webUncensoredDeferred =
-                async {
-                    try {
-                        webVideoSearch(webUncensoredQuery)
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
+        timeoutMs: Long,
+    ): UncensoredLookupOutcome {
+        val partialMutex = Mutex()
+        var partialOfficial: SongItem? = null
+        val partialVerified = mutableMapOf<Int, SongItem>()
 
-            val official = officialDeferred.await()
-            val rawWebCandidates = (webBaseDeferred.await() + webUncensoredDeferred.await()).distinctBy { it.videoId }
-            val rankedWeb =
-                UncensoredAudioMatcher.rankCandidates(
-                    track = track,
-                    trackDurationSeconds = duration,
-                    candidates = rawWebCandidates,
-                    allowGeneralUploads = track.isMarkedExplicit(),
-                )
-
-            val verified = mutableListOf<SongItem>()
-            val seenIds = mutableSetOf(track.id)
-            if (official != null && seenIds.add(official.id)) {
-                verified += official
+        suspend fun snapshotPartial(): List<SongItem> =
+            partialMutex.withLock {
+                val combined = mutableListOf<SongItem>()
+                val seenIds = mutableSetOf(track.id)
+                partialOfficial?.let { official ->
+                    if (seenIds.add(official.id)) combined += official
+                }
+                for (index in partialVerified.keys.sorted()) {
+                    if (combined.size >= MAX_UNCENSORED_CANDIDATES) break
+                    val candidate = partialVerified[index] ?: continue
+                    if (seenIds.add(candidate.id)) combined += candidate
+                }
+                combined
             }
 
-            for (ranked in rankedWeb.take(MAX_WEB_VERIFICATIONS)) {
-                if (verified.size >= MAX_UNCENSORED_CANDIDATES) break
-                if (ranked.candidate.videoId in seenIds) continue
-                val verifiedSong = verifyWebCandidate(ranked.candidate, duration) ?: continue
-                if (seenIds.add(verifiedSong.id)) {
-                    verified += verifiedSong
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
+        val webSearchTimeoutMs = minOf(WEB_SEARCH_TIMEOUT_MS, effectiveTimeoutMs)
+        val verificationTimeoutMs = minOf(WEB_VERIFICATION_TIMEOUT_MS, effectiveTimeoutMs)
+
+        val completed =
+            withTimeoutOrNull(effectiveTimeoutMs) {
+                coroutineScope {
+                    val officialDeferred =
+                        async {
+                            try {
+                                val official = matchingOfficialAudio(track, duration)
+                                if (official != null) {
+                                    partialMutex.withLock { partialOfficial = official }
+                                }
+                                SourceOutcome(official, failed = false)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome<SongItem?>(null, failed = true)
+                            }
+                        }
+                    val webBaseQuery = buildWebSearchQuery(track, uncensoredHint = false)
+                    val webUncensoredQuery = buildWebSearchQuery(track, uncensoredHint = true)
+                    val webBaseDeferred =
+                        async {
+                            try {
+                                val results = withTimeoutOrNull(webSearchTimeoutMs) { webVideoSearch(webBaseQuery) }
+                                if (results == null) {
+                                    SourceOutcome(emptyList(), failed = true)
+                                } else {
+                                    SourceOutcome(results, failed = false)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome(emptyList(), failed = true)
+                            }
+                        }
+                    val webUncensoredDeferred =
+                        async {
+                            try {
+                                val results = withTimeoutOrNull(webSearchTimeoutMs) { webVideoSearch(webUncensoredQuery) }
+                                if (results == null) {
+                                    SourceOutcome(emptyList(), failed = true)
+                                } else {
+                                    SourceOutcome(results, failed = false)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                SourceOutcome(emptyList(), failed = true)
+                            }
+                        }
+
+                    val officialOutcome = officialDeferred.await()
+                    val webBaseOutcome = webBaseDeferred.await()
+                    val webUncensoredOutcome = webUncensoredDeferred.await()
+
+                    val official = officialOutcome.value
+                    val rawWebCandidates = (webBaseOutcome.value + webUncensoredOutcome.value).distinctBy { it.videoId }
+                    val rankedWeb =
+                        UncensoredAudioMatcher.rankCandidates(
+                            track = track,
+                            trackDurationSeconds = duration,
+                            candidates = rawWebCandidates,
+                            allowGeneralUploads = track.isMarkedExplicit(),
+                        )
+
+                    val shortlist =
+                        rankedWeb
+                            .filter { it.candidate.videoId != track.id && it.candidate.videoId != official?.id }
+                            .take(MAX_WEB_VERIFICATIONS)
+                    val verificationCompleted =
+                        if (shortlist.isEmpty()) {
+                            true
+                        } else {
+                            withTimeoutOrNull(verificationTimeoutMs) {
+                                coroutineScope {
+                                    shortlist
+                                        .mapIndexed { index, ranked ->
+                                            async {
+                                                val verifiedSong = verifyWebCandidate(ranked.candidate, duration)
+                                                if (verifiedSong != null) {
+                                                    partialMutex.withLock { partialVerified[index] = verifiedSong }
+                                                }
+                                            }
+                                        }.awaitAll()
+                                }
+                                true
+                            } == true
+                        }
+
+                    UncensoredLookupOutcome(
+                        candidates = snapshotPartial(),
+                        hadTransientFailure =
+                            officialOutcome.failed ||
+                                webBaseOutcome.failed ||
+                                webUncensoredOutcome.failed ||
+                                !verificationCompleted,
+                    )
                 }
             }
-            verified
-        }
+
+        return completed ?: UncensoredLookupOutcome(candidates = snapshotPartial(), hadTransientFailure = true)
+    }
 
     private suspend fun verifyWebCandidate(
         candidate: YouTubeWebVideoCandidate,
@@ -1114,6 +1204,9 @@ class MusicVideoResolver(
         private const val CACHE_NEGATIVE_TTL_MS = 7L * 24 * 60 * 60 * 1000
         private const val CACHE_MAX_ENTRIES = 200
         private const val LOCALIZED_METADATA_TIMEOUT_MS = 2_000L
+        private const val UNCENSORED_LOOKUP_DEFAULT_TIMEOUT_MS = 5_000L
+        private const val WEB_SEARCH_TIMEOUT_MS = 2_500L
+        private const val WEB_VERIFICATION_TIMEOUT_MS = 1_800L
         private const val MAX_DUPLICATE_LOOKUPS = 3
         private const val MAX_WEB_VERIFICATIONS = 4
         private const val MAX_UNCENSORED_CANDIDATES = 3

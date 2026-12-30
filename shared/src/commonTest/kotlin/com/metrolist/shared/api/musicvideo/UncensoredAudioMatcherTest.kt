@@ -5,7 +5,9 @@ import com.metrolist.shared.model.ArtistTiny
 import com.metrolist.shared.model.SearchResultPage
 import com.metrolist.shared.model.SongItem
 import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.youtube.playback.extractFirstUncensoredCandidate
 import com.russhwolf.settings.MapSettings
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -212,5 +214,135 @@ class UncensoredAudioMatcherTest {
                     settings = settings,
                 )
             assertEquals(listOf("ugcUpload01"), cachedResolver.findUncensoredVersions(track).map { it.id })
+        }
+
+    @Test
+    fun transientSearchFailureIsNotNegativeCached() =
+        runBlocking {
+            val settings = Settings(MapSettings())
+            val track = song("trans_track", "Холод", "OG Buda", 203L)
+            val ugcUpload = track.copy(id = "YCPrqPHhxNA", musicVideoType = "MUSIC_VIDEO_TYPE_UGC")
+            var webCalls = 0
+
+            val resolver =
+                MusicVideoResolver(
+                    search = { _, _ -> SearchResultPage(emptyList()) },
+                    counterpartLookup = { null },
+                    albumLookup = { null },
+                    songLookup = { id -> if (id == ugcUpload.id) ugcUpload else null },
+                    onClearCounterpartCache = {},
+                    onEvictCounterpartCache = {},
+                    webVideoSearch = {
+                        webCalls++
+                        if (webCalls <= 2) {
+                            throw IllegalStateException("temporary network error")
+                        }
+                        listOf(
+                            YouTubeWebVideoCandidate(
+                                videoId = ugcUpload.id,
+                                title = "OG Buda - Холод (без цензуры)",
+                                ownerName = "Archive",
+                                durationSeconds = 203L,
+                            ),
+                        )
+                    },
+                    settings = settings,
+                )
+
+            assertEquals(emptyList(), resolver.findUncensoredVersions(track))
+            assertFalse(settings.uncensoredAudioCacheJson.contains(track.id))
+
+            val recovered = resolver.findUncensoredVersions(track)
+            assertEquals(listOf("YCPrqPHhxNA"), recovered.map { it.id })
+            assertTrue(settings.uncensoredAudioCacheJson.contains("YCPrqPHhxNA"))
+        }
+
+    @Test
+    fun confirmedEmptySearchIsNegativeCached() =
+        runBlocking {
+            val settings = Settings(MapSettings())
+            val track = song("empty_track", "Пабло", "163ONMYNECK", 234L)
+            var webCalls = 0
+
+            val resolver =
+                MusicVideoResolver(
+                    search = { _, _ -> SearchResultPage(emptyList()) },
+                    counterpartLookup = { null },
+                    albumLookup = { null },
+                    songLookup = { null },
+                    onClearCounterpartCache = {},
+                    onEvictCounterpartCache = {},
+                    webVideoSearch = {
+                        webCalls++
+                        emptyList()
+                    },
+                    settings = settings,
+                )
+
+            assertEquals(emptyList(), resolver.findUncensoredVersions(track))
+            assertTrue(settings.uncensoredAudioCacheJson.contains(track.id))
+            val callsAfterFirst = webCalls
+
+            assertEquals(emptyList(), resolver.findUncensoredVersions(track))
+            assertEquals(callsAfterFirst, webCalls)
+        }
+
+    @Test
+    fun slowSecondaryWebSearchPreservesAlreadyFoundOfficialMatch() =
+        runBlocking {
+            val settings = Settings(MapSettings())
+            val track = song("k9VITdaYSOY", "Монетка", "ЛСП", 201L)
+            val officialMv = track.copy(id = "unrs1wnz0r4", musicVideoType = "MUSIC_VIDEO_TYPE_OMV")
+
+            val resolver =
+                MusicVideoResolver(
+                    search = { _, _ -> SearchResultPage(emptyList()) },
+                    counterpartLookup = {
+                        MusicVideoCounterpart(
+                            sourceVideoId = track.id,
+                            targetVideoId = officialMv.id,
+                            targetMusicVideoType = officialMv.musicVideoType,
+                            positionMap = null,
+                            targetSong = officialMv,
+                        )
+                    },
+                    albumLookup = { null },
+                    songLookup = { id -> if (id == officialMv.id) officialMv else null },
+                    onClearCounterpartCache = {},
+                    onEvictCounterpartCache = {},
+                    webVideoSearch = {
+                        delay(5_000L)
+                        emptyList()
+                    },
+                    settings = settings,
+                )
+
+            val versions = resolver.findUncensoredVersions(track, timeoutMs = 250L)
+            assertEquals(listOf("unrs1wnz0r4"), versions.map { it.id })
+        }
+
+    @Test
+    fun rankedCandidateFallbackTriesNextCandidateWhenFirstFails() =
+        runBlocking {
+            val first = song("cand_first1", "Монетка", "ЛСП", 201L)
+            val second = song("cand_secon2", "Монетка", "ЛСП", 201L)
+            val failedIds = mutableListOf<String>()
+
+            val chosen =
+                extractFirstUncensoredCandidate(
+                    candidates = listOf(first, second),
+                    deadlineMs = 10_000L,
+                    nowMs = { 1_000L },
+                    extract = { candidate ->
+                        if (candidate.id == first.id) {
+                            throw IllegalStateException("first candidate unavailable")
+                        }
+                        "stream:${candidate.id}"
+                    },
+                    onCandidateFailure = { candidate, _ -> failedIds += candidate.id },
+                )
+
+            assertEquals(listOf("cand_first1"), failedIds)
+            assertEquals("stream:cand_secon2", chosen)
         }
 }
