@@ -1,6 +1,7 @@
 package com.metrolist.shared.storage
 
 import androidx.compose.runtime.snapshotFlow
+import com.metrolist.shared.api.musicvideo.MusicVideoResolver
 import com.metrolist.shared.db.MusicDatabase
 import com.metrolist.shared.db.entities.ArtistEntity
 import com.metrolist.shared.db.entities.CachedAudioEntity
@@ -130,6 +131,8 @@ class IosAudioDownloadManager(
     private lateinit var downloadQueue: IosDownloadQueue
     private var queuePersistenceJob: Job? = null
     private var enqueueGeneration = 0L
+    private var uncensoredRefreshJob: Job? = null
+    private var uncensoredRefreshGeneration = 0L
 
     // Documents is shown in the Files app because Info.plist enables file sharing.
     private val downloadsDirectory: String by lazy {
@@ -382,6 +385,54 @@ class IosAudioDownloadManager(
         }
     }
 
+    suspend fun prepareCurrentSongForUncensoredReload(songId: String) {
+        ready.await()
+        playbackCache.invalidate()
+        withContext(Dispatchers.IO) {
+            storageMutex.withLock {
+                val entry = database.dao().cachedAudio(songId)?.takeIf { it.kind == KIND_CACHE } ?: return@withLock
+                removeStoredAudio(entry)
+            }
+        }
+    }
+
+    fun scheduleRussianExplicitCacheRefresh(
+        enabled: Boolean,
+        musicVideoResolver: MusicVideoResolver,
+    ) {
+        uncensoredRefreshJob?.cancel()
+        val generation = ++uncensoredRefreshGeneration
+        uncensoredRefreshJob =
+            managerScope.launch(Dispatchers.IO) {
+                ready.await()
+                val cachedEntries =
+                    storageMutex.withLock {
+                        cacheGeneration++
+                        database.dao().cachedAudioByLastAccessed(KIND_CACHE)
+                    }
+                playbackCache.invalidate()
+                for (entry in cachedEntries) {
+                    if (uncensoredRefreshGeneration != generation || Settings.shared.uncensoredRussianSongs != enabled) return@launch
+                    val stored = database.dao().getSongById(entry.songId)
+                    val song = entry.toSongItem(stored)
+                    val matches =
+                        try {
+                            musicVideoResolver.isRussianExplicitSong(song)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (_: Exception) {
+                            false
+                        }
+                    if (!matches) continue
+                    storageMutex.withLock {
+                        if (uncensoredRefreshGeneration != generation || Settings.shared.uncensoredRussianSongs != enabled) return@withLock
+                        val current = database.dao().cachedAudio(entry.songId)?.takeIf { it.kind == KIND_CACHE } ?: return@withLock
+                        removeStoredAudio(current)
+                    }
+                }
+            }
+    }
+
     suspend fun clearCache() {
         ready.await()
         playbackCache.invalidate()
@@ -436,6 +487,7 @@ class IosAudioDownloadManager(
                 val dao = database.dao()
                 val format = dao.format(song.id).first()
                 dao.updateCachedAudioLastAccessed(song.id, now())
+                val provenance = AudioSourceProvenanceStore.get(song.id, size)
                 PlaybackResource(
                     videoId = song.id,
                     url = requireNotNull(NSURL.fileURLWithPath(entry.filePath).absoluteString),
@@ -456,6 +508,8 @@ class IosAudioDownloadManager(
                                 ?.takeIf { it > 0 }
                                 ?.toLong(),
                     allowPlaybackTrackingFallback = !song.isLocal && !song.isUploaded && !song.isPodcast && !song.id.startsWith("local_"),
+                    musicVideoId = provenance?.sourceVideoId,
+                    isUncensoredAudio = provenance?.isUncensoredAudio == true,
                 ).withCachedFormat(format)
             }
         }
@@ -793,7 +847,9 @@ class IosAudioDownloadManager(
                 }
                 if (kind == KIND_DOWNLOAD && previous?.kind == KIND_CACHE) {
                     val format = database.dao().format(song.id).first()
+                    val previousProvenance = AudioSourceProvenanceStore.get(song.id, previous.fileSize)
                     if (canReuseCachedAudio(resource, format?.itag, format?.mimeType, format?.codecs, previous.fileSize) &&
+                        AudioSourceProvenanceStore.matchesResource(previousProvenance, resource) &&
                         format?.contentLength == previous.fileSize && isValidAudio(previous.filePath, KIND_CACHE) &&
                         audioSize(previous.filePath) == previous.fileSize
                     ) {
@@ -933,6 +989,12 @@ class IosAudioDownloadManager(
                                 dao.updateCachedInfo(song.id, true)
                             }
                         }
+                        AudioSourceProvenanceStore.record(
+                            songId = song.id,
+                            sourceVideoId = resource.musicVideoId,
+                            isUncensoredAudio = resource.isUncensoredAudio,
+                            fileSize = size,
+                        )
                         finalPath = null
                         publishedPath to Unit
                     }, { deleteManagedFile(it) })
@@ -1192,6 +1254,7 @@ class IosAudioDownloadManager(
                     database.dao().updateCachedInfo(removed.songId, false)
                 }
             }
+            AudioSourceProvenanceStore.remove(removed.songId)
         }
 
     private suspend fun rebaseEntryIfNeeded(entry: CachedAudioEntity): CachedAudioEntity {

@@ -81,6 +81,8 @@ interface PlaybackController {
 
     fun setPlaybackVolume(volume: Float) = Unit
 
+    fun onUncensoredRussianSongsChanged(enabled: Boolean) = Unit
+
     val playbackCommandGeneration: Long get() = 0L
     val playbackCommands: Flow<Long> get() = flowOf(0L)
     val listState: Flow<PlaybackListState> get() = presentationState.listStates()

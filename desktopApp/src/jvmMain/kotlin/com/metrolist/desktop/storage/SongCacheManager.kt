@@ -85,6 +85,8 @@ data class CachedSongEntry(
     val mimeType: String? = null,
     val codecs: String? = null,
     val lastAccessedAt: Long = cachedAt,
+    val sourceVideoId: String? = null,
+    val isUncensoredAudio: Boolean = false,
 ) {
     fun toPlaybackResource(song: SongItem?): PlaybackResource =
         PlaybackResource(
@@ -102,6 +104,8 @@ data class CachedSongEntry(
             itag = itag,
             mimeType = mimeType,
             codecs = codecs,
+            musicVideoId = sourceVideoId,
+            isUncensoredAudio = isUncensoredAudio,
         )
 
     fun toSongItem(): SongItem =
@@ -492,6 +496,9 @@ object SongCacheManager {
             synchronized(indexLock) {
                 val entry = _cachedSongs.value.find { it.songId == resource.videoId } ?: return@synchronized false
                 if (!canReuseCachedAudio(resource, entry.itag, entry.mimeType, entry.codecs, entry.fileSize)) return@synchronized false
+                if (entry.isUncensoredAudio != resource.isUncensoredAudio || entry.sourceVideoId != resource.musicVideoId) {
+                    return@synchronized false
+                }
                 val source = safeFile(entry.filePath)?.takeIf { it.isFile && it.length() == entry.fileSize } ?: return@synchronized false
                 try {
                     source.copyTo(destination, overwrite = true)
@@ -756,6 +763,8 @@ object SongCacheManager {
                                             itag = cacheResource.itag,
                                             mimeType = cacheResource.mimeType,
                                             codecs = cacheResource.codecs,
+                                            sourceVideoId = cacheResource.musicVideoId,
+                                            isUncensoredAudio = cacheResource.isUncensoredAudio,
                                         ),
                                     )
                                 }
