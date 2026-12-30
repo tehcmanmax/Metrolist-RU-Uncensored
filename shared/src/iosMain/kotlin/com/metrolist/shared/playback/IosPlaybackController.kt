@@ -51,6 +51,7 @@ import com.metrolist.shared.model.selectRadioQueueChip
 import com.metrolist.shared.playback.QUEUE_SOURCE_AUTO_MIX
 import com.metrolist.shared.playback.sponsorblock.observeSponsorBlockSkipping
 import com.metrolist.shared.scrobble.ScrobbleManager
+import com.metrolist.shared.settings.AudioSourceOverrides
 import com.metrolist.shared.settings.ResumeOnOpenMode
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.state.GlobalYouTubeRepository
@@ -1316,6 +1317,52 @@ internal class IosPlaybackController(
                     },
                     replace = { fresh -> player.replacePlaybackResourceInBackground(song, fresh, isCurrent) },
                 )
+            }
+        }
+        scope.launch {
+            var lastOverrides = Settings.shared.audioSourceOverrides
+            snapshotFlow { Settings.shared.audioSourceOverridesJson }.distinctUntilChanged().collect {
+                val updated = Settings.shared.audioSourceOverrides
+                val changedIds = AudioSourceOverrides.changedSongIds(lastOverrides, updated)
+                lastOverrides = updated
+                if (changedIds.isEmpty()) return@collect
+                for (songId in changedIds) {
+                    resolver.clearPlaybackFailures(songId)
+                }
+                if (!PlaybackNetworkStateStore.current.connected) return@collect
+                val song = player.currentSong.value
+                for (songId in changedIds) {
+                    if (songId != song?.id) {
+                        audioStorage?.removeCachedAudio(songId)
+                    }
+                }
+                if (castOwnsPlayback || keepsCanonicalMedia() || song == null || song.id !in changedIds) return@collect
+                if (player.currentPlaybackResource.value == null || player.loadError.value != null) {
+                    return@collect
+                }
+                if (audioStorage?.isDownloaded(song.id) == true) return@collect
+                preResolveJob?.cancel()
+                preResolveKey = null
+                audioQualityReloadJob?.cancel()
+                player.cancelCrossfadeTransition()
+                val playbackInstanceId = player.playbackInstance.value?.first ?: return@collect
+                audioQualityReloadJob =
+                    scope.launch {
+                        try {
+                            val resource = resolveAudioResource(song, skipCachedAudio = true, refresh = true)
+                            currentCoroutineContext().ensureActive()
+                            if (player.playbackInstance.value?.first != playbackInstanceId || player.currentSong.value?.id != song.id) {
+                                return@launch
+                            }
+                            audioStorage?.removeCachedAudio(song.id)
+                            player.replacePlaybackResource(song, resource)
+                        } catch (error: CancellationException) {
+                            throw error
+                        } catch (error: Exception) {
+                            logIosPlaybackError("Audio source update failed for ${song.id}", error)
+                            Logger.w("IosPlaybackController", "Audio source update failed id=${song.id} type=${error::class.simpleName}")
+                        }
+                    }
             }
         }
         scope.launch {

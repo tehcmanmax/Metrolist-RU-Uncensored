@@ -336,6 +336,18 @@ class IosAudioDownloadManager(
         }
     }
 
+    suspend fun removeCachedAudio(songId: String) {
+        ready.await()
+        withContext(Dispatchers.IO) {
+            storageMutex.withLock {
+                val entry = database.dao().cachedAudio(songId) ?: return@withLock
+                if (entry.kind == KIND_CACHE) {
+                    removeStoredAudio(entry)
+                }
+            }
+        }
+    }
+
     suspend fun removeDownload(songId: String): Boolean {
         ready.await()
         val song = database.dao().getSongById(songId)?.toSongItem()

@@ -35,6 +35,7 @@ import com.metrolist.shared.network.createHttpClient
 import com.metrolist.shared.playback.PlaybackClientStats
 import com.metrolist.shared.playback.PlaybackFailureCategory
 import com.metrolist.shared.playback.PlaybackFailureClassifier
+import com.metrolist.shared.settings.AudioSourceOverrides
 import com.metrolist.shared.settings.Settings
 import com.metrolist.shared.settings.targetHeight
 import com.metrolist.shared.youtube.logging.YtLogger
@@ -125,6 +126,7 @@ class DefaultStreamResolver(
         val sourceIsLive: Boolean,
         val allowUncensoredVersion: Boolean,
         val includeUnbadgedUncensored: Boolean,
+        val pinnedSource: String?,
     )
 
     private data class FailureKey(
@@ -475,6 +477,7 @@ class DefaultStreamResolver(
                 sourceSong?.isLive == true,
                 !keepCanonicalMedia && Settings.shared.uncensoredRussianSongs,
                 !keepCanonicalMedia && Settings.shared.uncensoredRussianSongs && Settings.shared.uncensoredRussianIncludeUnbadged,
+                if (keepCanonicalMedia) null else Settings.shared.audioSourceOverrides[videoId],
             )
         val nowMs = Clock.System.now().toEpochMilliseconds()
         var flightMap = if (refresh) refreshFlights else normalFlights
@@ -590,6 +593,7 @@ class DefaultStreamResolver(
                                     sessionFingerprint,
                                     key.excludedProfiles,
                                     allowUncensoredVersion = key.allowUncensoredVersion,
+                                    pinnedSource = key.pinnedSource,
                                 )
                             }
                         } catch (error: TimeoutCancellationException) {
@@ -712,19 +716,28 @@ class DefaultStreamResolver(
         sessionFingerprint: String,
         excludedProfiles: Set<String>,
         allowUncensoredVersion: Boolean,
+        pinnedSource: String?,
     ): PlaybackResource {
         val uncensoredCandidates =
-            if (allowUncensoredVersion && !hints.wantVideo && sourceSong != null) {
-                try {
-                    // Let MusicVideoResolver enforce its lookup budget first so completed matches survive secondary timeouts.
-                    withTimeoutOrNull(UNCENSORED_LOOKUP_TIMEOUT_MS + 500L) {
-                        musicVideoResolver?.findUncensoredVersions(sourceSong, timeoutMs = UNCENSORED_LOOKUP_TIMEOUT_MS)
-                    }.orEmpty()
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    emptyList()
-                }
+            if (!hints.wantVideo && sourceSong != null) {
+                resolveAudioSourceCandidates(
+                    videoId = videoId,
+                    sourceSong = sourceSong,
+                    allowUncensoredVersion = allowUncensoredVersion,
+                    pinnedSource = pinnedSource,
+                    automaticLookup = {
+                        try {
+                            // Let MusicVideoResolver enforce its lookup budget first so completed matches survive secondary timeouts.
+                            withTimeoutOrNull(UNCENSORED_LOOKUP_TIMEOUT_MS + 500L) {
+                                musicVideoResolver?.findUncensoredVersions(sourceSong, timeoutMs = UNCENSORED_LOOKUP_TIMEOUT_MS)
+                            }.orEmpty()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            emptyList()
+                        }
+                    },
+                )
             } else {
                 emptyList()
             }
@@ -1591,6 +1604,37 @@ private fun resolveHlsVariantUrl(
             .substringBeforeLast('/', "")
     return "$origin/$path/$variant".replace(hlsRepeatedSlashPattern, "/")
 }
+
+internal suspend fun resolveAudioSourceCandidates(
+    videoId: String,
+    sourceSong: SongItem,
+    allowUncensoredVersion: Boolean,
+    pinnedSource: String?,
+    automaticLookup: suspend () -> List<SongItem>,
+): List<SongItem> =
+    when (pinnedSource) {
+        AudioSourceOverrides.ALBUM -> {
+            PlaybackEventLog.info(
+                PlaybackEventKind.RESOLVE,
+                "Audio source override: keeping original album track",
+                videoId = videoId,
+            )
+            emptyList()
+        }
+
+        null -> {
+            if (allowUncensoredVersion) automaticLookup() else emptyList()
+        }
+
+        else -> {
+            PlaybackEventLog.info(
+                PlaybackEventKind.RESOLVE,
+                "Audio source override: using pinned video $pinnedSource",
+                videoId = videoId,
+            )
+            listOf(sourceSong.copy(id = pinnedSource))
+        }
+    }
 
 internal fun resolveFailureVideoId(
     videoId: String,

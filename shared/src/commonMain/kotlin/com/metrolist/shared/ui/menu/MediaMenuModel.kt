@@ -282,6 +282,7 @@ fun songMediaMenuModel(
                 onClick = it,
             )
         }
+    val audioSourceAction = audioSourceMenuAction(song, onDismiss)
     val actionGroups =
         songMenuActionGroups(
             isPlayerMenu = isPlayerMenu,
@@ -341,9 +342,14 @@ fun songMediaMenuModel(
                         onGoToAlbum.takeIf { navigation.albumId != null },
                         isPodcast = song.podcastId != null,
                     )?.let(::add)
+                    if (isPlayerMenu) audioSourceAction?.let(::add)
                     if (isPlayerMenu) detailsAction?.let(::add)
                 },
-            additional = listOfNotNull(detailsAction.takeUnless { isPlayerMenu }) + additionalActions,
+            additional =
+                listOfNotNull(
+                    audioSourceAction.takeUnless { isPlayerMenu },
+                    detailsAction.takeUnless { isPlayerMenu },
+                ) + additionalActions,
         )
 
     return MediaMenuModel(

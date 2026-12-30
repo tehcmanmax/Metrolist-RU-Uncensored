@@ -329,6 +329,7 @@ import com.metrolist.shared.ui.haptics.HapticEvent
 import com.metrolist.shared.ui.haptics.rememberMetrolistHaptics
 import com.metrolist.shared.ui.icons.MetrolistIcons
 import com.metrolist.shared.ui.listentogether.ListenTogetherGlobalEvents
+import com.metrolist.shared.ui.menu.AudioSourcePickerHost
 import com.metrolist.shared.ui.menu.ContentUndoHintsSnackbar
 import com.metrolist.shared.ui.menu.HiddenHomeItemsSnackbar
 import com.metrolist.shared.ui.menu.LocalContextMenuAnchor
@@ -2003,6 +2004,7 @@ fun MetrolistApp(
                         }
                     }
 
+                    AudioSourcePickerHost()
                     PlaylistSnackbarHost(
                         hostState = snackbarHostState,
                         modifier =

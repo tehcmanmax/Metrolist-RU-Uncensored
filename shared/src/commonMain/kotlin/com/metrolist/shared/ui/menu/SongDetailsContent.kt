@@ -49,6 +49,10 @@ import com.metrolist.shared.generated.resources.Res
 import com.metrolist.shared.generated.resources.about
 import com.metrolist.shared.generated.resources.album
 import com.metrolist.shared.generated.resources.artist
+import com.metrolist.shared.generated.resources.audio_source
+import com.metrolist.shared.generated.resources.audio_source_status_album
+import com.metrolist.shared.generated.resources.audio_source_status_pinned
+import com.metrolist.shared.generated.resources.audio_source_status_uncensored
 import com.metrolist.shared.generated.resources.bitrate
 import com.metrolist.shared.generated.resources.bitrate_value
 import com.metrolist.shared.generated.resources.cached_audio
@@ -92,6 +96,9 @@ import com.metrolist.shared.generated.resources.volume
 import com.metrolist.shared.generated.resources.yes
 import com.metrolist.shared.generated.resources.youtube_music
 import com.metrolist.shared.model.SongItem
+import com.metrolist.shared.settings.AudioSourceOverrides
+import com.metrolist.shared.settings.Settings
+import com.metrolist.shared.settings.canChooseAudioSource
 import com.metrolist.shared.settings.displayNames
 import com.metrolist.shared.state.GlobalYouTubeRepository
 import com.metrolist.shared.ui.components.Scrollbar
@@ -202,6 +209,26 @@ fun SongDetailsContent(
                                 ?: stringResource(Res.string.youtube_music)
                         },
                 )
+                if (song.canChooseAudioSource()) {
+                    val overrideSource = Settings.shared.audioSourceOverrides[song.id]
+                    val activeVideoId = runtimeResource?.musicVideoId?.takeIf { it.isNotBlank() && it != song.id }
+                    val audioSourceLabel =
+                        when {
+                            overrideSource != null && overrideSource != AudioSourceOverrides.ALBUM &&
+                                (activeVideoId == overrideSource || runtimeResource == null) -> {
+                                stringResource(Res.string.audio_source_status_pinned, overrideSource)
+                            }
+
+                            runtimeResource?.isUncensoredAudio == true && activeVideoId != null -> {
+                                stringResource(Res.string.audio_source_status_uncensored, activeVideoId)
+                            }
+
+                            else -> {
+                                stringResource(Res.string.audio_source_status_album)
+                            }
+                        }
+                    add(stringResource(Res.string.audio_source) to audioSourceLabel)
+                }
                 runtimeResource?.clientName?.takeIf { it.isNotBlank() && it != "unknown" }?.let {
                     add(
                         stringResource(Res.string.client) to it,

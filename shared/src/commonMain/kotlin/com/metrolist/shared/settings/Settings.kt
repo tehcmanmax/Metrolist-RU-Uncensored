@@ -45,6 +45,7 @@ import com.metrolist.shared.constants.AppleMusicArtistVideosKey
 import com.metrolist.shared.constants.ArtistNameAliasesJsonKey
 import com.metrolist.shared.constants.AudioBoostDbKey
 import com.metrolist.shared.constants.AudioOffloadFailedBuildKey
+import com.metrolist.shared.constants.AudioSourceOverridesJsonKey
 import com.metrolist.shared.constants.AudioTrackPlaybackParamsKey
 import com.metrolist.shared.constants.AutoBackupEnabledKey
 import com.metrolist.shared.constants.AutoBackupFrequencyKey
@@ -359,9 +360,11 @@ class Settings(
     var autoBackupLastSuccessEpochMillis by preference(AutoBackupLastSuccessEpochKey, 0L)
 
     var artistNameAliasesJson by preference(ArtistNameAliasesJsonKey, "{}")
+    var audioSourceOverridesJson by preference(AudioSourceOverridesJsonKey, "{}")
     var playbackClientStatsJson by preference(PlaybackClientStatsJsonKey, "{}")
     var playbackClientStatsLaunches by preference(PlaybackClientStatsLaunchesKey, 0)
     val artistNameAliases: Map<String, String> by derivedStateOf { ArtistNameAliases.deserialize(artistNameAliasesJson) }
+    val audioSourceOverrides: Map<String, String> by derivedStateOf { AudioSourceOverrides.deserializeOrEmpty(audioSourceOverridesJson) }
 
     var tokenLoginWarningDismissed by preference(TokenLoginWarningDismissedKey, false)
     var supportPromptDismissed by preference(SupportPromptDismissedKey, false)
@@ -1264,7 +1267,7 @@ class Settings(
         validatePortableSettings(backup)
         val normalized =
             backup.copy(entries = backup.entries.map { it.copy(value = normalizeLegacyStringSetting(it.key, it.value)) })
-        importSettings(normalized, backupExcludedKeys, backupCredentialKeys + ArtistNameAliasesJsonKey)
+        importSettings(normalized, backupExcludedKeys, backupCredentialKeys + ArtistNameAliasesJsonKey + AudioSourceOverridesJsonKey)
     }
 
     fun restoreBackupSettingsSnapshot(snapshot: PortableSettings) {
@@ -1349,6 +1352,7 @@ class Settings(
                 "Invalid backup setting type for ${entry.key}"
             }
             if (entry.key == ArtistNameAliasesJsonKey) ArtistNameAliases.deserialize(entry.value)
+            if (entry.key == AudioSourceOverridesJsonKey) AudioSourceOverrides.deserialize(entry.value)
             require(entry.isValidValue()) { "Invalid backup setting value for ${entry.key}" }
             if (entry.key == "maxImageCacheSize") {
                 require(entry.value.toInt() >= 0) { "Invalid backup setting value for ${entry.key}" }

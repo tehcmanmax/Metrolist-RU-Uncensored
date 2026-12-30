@@ -220,6 +220,55 @@ class MusicVideoResolver(
         val hadTransientFailure: Boolean,
     )
 
+    suspend fun uncensoredCandidates(song: SongItem): List<SongItem> =
+        coroutineScope {
+            val ytMusicDeferred =
+                async {
+                    try {
+                        search(buildVideoSearchQuery(song, includeOfficial = false), SearchFilter.VIDEO)
+                            .items
+                            .filterIsInstance<SongItem>()
+                            .filter { it.id != song.id }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            val webDeferred =
+                async {
+                    try {
+                        withTimeoutOrNull(WEB_SEARCH_TIMEOUT_MS) {
+                            webVideoSearch(buildWebSearchQuery(song, uncensoredHint = false))
+                        }.orEmpty()
+                            .filter { it.videoId != song.id && !it.isTopicChannel && !it.isLive && !it.isShort }
+                            .map { candidate ->
+                                SongItem(
+                                    id = candidate.videoId,
+                                    title = candidate.title,
+                                    thumbnail = null,
+                                    artists = listOf(ArtistTiny(candidate.ownerChannelId, candidate.ownerName)),
+                                    album = null,
+                                    duration = candidate.durationSeconds,
+                                    musicVideoType =
+                                        if (candidate.isOfficialArtistChannel) {
+                                            "MUSIC_VIDEO_TYPE_OMV"
+                                        } else {
+                                            "MUSIC_VIDEO_TYPE_UGC"
+                                        },
+                                )
+                            }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        emptyList()
+                    }
+                }
+            (ytMusicDeferred.await() + webDeferred.await())
+                .distinctBy { it.id }
+                .take(15)
+        }
+
     suspend fun findUncensoredVersion(song: SongItem): SongItem? = findUncensoredVersions(song).firstOrNull()
 
     suspend fun findUncensoredVersions(
