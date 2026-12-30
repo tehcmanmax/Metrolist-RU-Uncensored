@@ -1958,8 +1958,12 @@ class PlayerConnection(
         musicService?.player?.applyAudioPreferences()
     }
 
-    fun onUncensoredRussianSongsChanged(enabled: Boolean) {
-        musicService?.onUncensoredRussianSongsChanged(enabled)
+    fun onUncensoredRussianSongsChanged(
+        enabled: Boolean,
+        includeUnbadgedInRefresh: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+        includeUnbadgedSetting: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+    ) {
+        musicService?.onUncensoredRussianSongsChanged(enabled, includeUnbadgedInRefresh, includeUnbadgedSetting)
     }
 
     override fun currentPositionMs(): Long = musicService?.player?.getRealtimePositionMs() ?: _currentPosition.value

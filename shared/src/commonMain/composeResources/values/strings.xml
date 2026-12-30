@@ -732,6 +732,10 @@
     <string name="uncensored_russian_songs">Uncensored Russian songs</string>
     <!-- Translators: Supporting text beneath the uncensored Russian songs option in the settings. -->
     <string name="uncensored_russian_songs_desc">Play the audio of the official music video, which has no muted words, when it is within 3 seconds of the album track</string>
+    <!-- Translators: Label for the sub-setting that also checks Russian-language songs without an explicit badge. -->
+    <string name="uncensored_russian_include_unbadged">Include songs without an explicit badge</string>
+    <!-- Translators: Supporting text beneath the sub-setting for Russian songs without an explicit badge. -->
+    <string name="uncensored_russian_include_unbadged_desc">Check Russian songs even when YouTube Music does not mark them explicit</string>
 
     <!-- Translators: Imperative action label for backup in the Backup & Restore. -->
     <string name="action_backup">Back up</string>

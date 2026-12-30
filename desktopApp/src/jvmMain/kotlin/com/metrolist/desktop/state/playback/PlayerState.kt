@@ -1215,7 +1215,11 @@ object PlayerState {
         video.restoreOriginalAudioSource()
     }
 
-    fun onUncensoredRussianSongsChanged(enabled: Boolean) {
+    fun onUncensoredRussianSongsChanged(
+        enabled: Boolean,
+        includeUnbadgedInRefresh: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+        includeUnbadgedSetting: Boolean = Settings.shared.uncensoredRussianIncludeUnbadged,
+    ) {
         scope.launch(Dispatchers.Main) {
             val generation = uncensoredToggleGeneration.incrementAndGet()
             uncensoredToggleJob?.cancel()
@@ -1236,13 +1240,18 @@ object PlayerState {
                     !video.isVideoResolving &&
                     !castManager.state.value.isConnected &&
                     !keepsCanonicalMedia()
-            SongCacheManager.scheduleRussianExplicitCacheRefresh(enabled, musicVideoResolver)
+            SongCacheManager.scheduleRussianExplicitCacheRefresh(
+                enabled = enabled,
+                musicVideoResolver = musicVideoResolver,
+                includeUnbadgedInRefresh = includeUnbadgedInRefresh,
+                includeUnbadgedSetting = includeUnbadgedSetting,
+            )
             uncensoredToggleJob =
                 scope.launch(Dispatchers.IO) {
                     if (canReloadCurrent && activeSong != null) {
                         val isRussian =
                             try {
-                                musicVideoResolver.isRussianExplicitSong(activeSong)
+                                musicVideoResolver.isRussianExplicitSong(activeSong, includeUnbadged = includeUnbadgedInRefresh)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
@@ -1252,7 +1261,8 @@ object PlayerState {
                             isRussian &&
                                 !DownloadManager.isDownloaded(activeSong.id) &&
                                 uncensoredToggleGeneration.get() == generation &&
-                                Settings.shared.uncensoredRussianSongs == enabled
+                                Settings.shared.uncensoredRussianSongs == enabled &&
+                                Settings.shared.uncensoredRussianIncludeUnbadged == includeUnbadgedSetting
                         if (reloadCurrent) {
                             SongCacheManager.prepareCurrentSongForUncensoredReload(activeSong.id)
                             if (PlaybackNetworkStateStore.current.connected) {
@@ -1279,7 +1289,8 @@ object PlayerState {
                                     }
                                 if (fresh != null &&
                                     uncensoredToggleGeneration.get() == generation &&
-                                    Settings.shared.uncensoredRussianSongs == enabled
+                                    Settings.shared.uncensoredRussianSongs == enabled &&
+                                    Settings.shared.uncensoredRussianIncludeUnbadged == includeUnbadgedSetting
                                 ) {
                                     withContext(Dispatchers.Main) {
                                         fun canCommit(): Boolean =
@@ -1291,7 +1302,8 @@ object PlayerState {
                                                 !video.isVideoResolving &&
                                                 !castManager.state.value.isConnected &&
                                                 !keepsCanonicalMedia() &&
-                                                Settings.shared.uncensoredRussianSongs == enabled
+                                                Settings.shared.uncensoredRussianSongs == enabled &&
+                                                Settings.shared.uncensoredRussianIncludeUnbadged == includeUnbadgedSetting
 
                                         if (canCommit()) {
                                             player.prepareAndPlay(
@@ -1308,14 +1320,17 @@ object PlayerState {
                         }
                     }
                     for (song in queueSongs) {
-                        if (uncensoredToggleGeneration.get() != generation || Settings.shared.uncensoredRussianSongs != enabled) {
+                        if (uncensoredToggleGeneration.get() != generation ||
+                            Settings.shared.uncensoredRussianSongs != enabled ||
+                            Settings.shared.uncensoredRussianIncludeUnbadged != includeUnbadgedSetting
+                        ) {
                             return@launch
                         }
                         if (song.id == activeSong?.id) continue
                         if (DirectPlaybackCache.completeResource(song.id) == null) continue
                         val matches =
                             try {
-                                musicVideoResolver.isRussianExplicitSong(song)
+                                musicVideoResolver.isRussianExplicitSong(song, includeUnbadged = includeUnbadgedInRefresh)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {

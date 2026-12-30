@@ -473,7 +473,22 @@ fun SettingsOverlay(colorScheme: ColorScheme) {
 
                                 SettingsChangeEffect.UNCENSORED_RUSSIAN_SONGS -> {
                                     val enabled = value ?: Settings.shared.uncensoredRussianSongs
-                                    PlayerState.onUncensoredRussianSongsChanged(enabled)
+                                    val includeUnbadged = Settings.shared.uncensoredRussianIncludeUnbadged
+                                    PlayerState.onUncensoredRussianSongsChanged(
+                                        enabled = enabled,
+                                        includeUnbadgedInRefresh = includeUnbadged,
+                                        includeUnbadgedSetting = includeUnbadged,
+                                    )
+                                }
+
+                                SettingsChangeEffect.UNCENSORED_RUSSIAN_INCLUDE_UNBADGED -> {
+                                    val enabled = Settings.shared.uncensoredRussianSongs
+                                    val includeUnbadged = value ?: Settings.shared.uncensoredRussianIncludeUnbadged
+                                    PlayerState.onUncensoredRussianSongsChanged(
+                                        enabled = enabled,
+                                        includeUnbadgedInRefresh = true,
+                                        includeUnbadgedSetting = includeUnbadged,
+                                    )
                                 }
 
                                 SettingsChangeEffect.AUDIO,

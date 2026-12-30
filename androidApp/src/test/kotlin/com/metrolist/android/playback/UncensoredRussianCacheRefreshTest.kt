@@ -363,7 +363,11 @@ class UncensoredRussianCacheRefreshTest {
     @Test
     fun musicVideoResolverIdentifiesRussianExplicitSongs() =
         runBlocking {
-            val resolver = MusicVideoResolver()
+            val defaultResolver = MusicVideoResolver(settings = Settings(MapSettings()))
+            val explicitOnlyResolver =
+                MusicVideoResolver(
+                    settings = Settings(MapSettings()).apply { uncensoredRussianIncludeUnbadged = false },
+                )
             val ruExplicit =
                 SongItem(
                     id = "ru_1",
@@ -376,10 +380,25 @@ class UncensoredRussianCacheRefreshTest {
                 )
             val ruClean = ruExplicit.copy(id = "ru_2", isExplicit = false)
             val ruLocal = ruExplicit.copy(id = "local_1", isLocal = true)
+            val englishClean =
+                SongItem(
+                    id = "en_1",
+                    title = "Track",
+                    thumbnail = null,
+                    artists = listOf(ArtistTiny(null, "Artist")),
+                    album = null,
+                    duration = 200L,
+                    isExplicit = false,
+                )
 
-            assertTrue(resolver.isRussianExplicitSong(ruExplicit))
-            assertFalse(resolver.isRussianExplicitSong(ruClean))
-            assertFalse(resolver.isRussianExplicitSong(ruLocal))
+            assertTrue(defaultResolver.isRussianExplicitSong(ruExplicit))
+            assertTrue(defaultResolver.isRussianExplicitSong(ruClean))
+            assertFalse(defaultResolver.isRussianExplicitSong(englishClean))
+            assertFalse(defaultResolver.isRussianExplicitSong(ruLocal))
+
+            assertTrue(explicitOnlyResolver.isRussianExplicitSong(ruExplicit))
+            assertFalse(explicitOnlyResolver.isRussianExplicitSong(ruClean))
+            assertFalse(explicitOnlyResolver.isRussianExplicitSong(ruLocal))
         }
 
     @Test
@@ -439,20 +458,59 @@ class UncensoredRussianCacheRefreshTest {
                 )
             val video = track.copy(id = "library_video", duration = 201L, musicVideoType = "MUSIC_VIDEO_TYPE_OMV")
 
-            fun resolver(explicitOnYouTube: Boolean) =
-                MusicVideoResolver(
-                    counterpartLookup = { null },
-                    albumLookup = { AlbumPage(AlbumItem("album_lsp", "Магия", null, artists), listOf(track, video)) },
-                    songLookup = { id -> if (id == video.id) video else track.copy(isExplicit = explicitOnYouTube) },
-                    onClearCounterpartCache = {},
-                    onEvictCounterpartCache = {},
-                    webVideoSearch = { emptyList() },
-                    settings = Settings(MapSettings()),
-                )
+            fun resolver(
+                explicitOnYouTube: Boolean,
+                includeUnbadged: Boolean = false,
+                cachedLyrics: Map<String, String> = emptyMap(),
+            ) = MusicVideoResolver(
+                counterpartLookup = { null },
+                albumLookup = { AlbumPage(AlbumItem("album_lsp", "Магия", null, artists), listOf(track, video)) },
+                songLookup = { id -> if (id == video.id) video else track.copy(isExplicit = explicitOnYouTube) },
+                onClearCounterpartCache = {},
+                onEvictCounterpartCache = {},
+                webVideoSearch = { emptyList() },
+                cachedLyricsLookup = { cachedLyrics[it] },
+                settings = Settings(MapSettings()).apply { uncensoredRussianIncludeUnbadged = includeUnbadged },
+            )
 
-            assertEquals("library_video", resolver(true).findUncensoredVersion(track)?.id)
-            assertTrue(resolver(true).isRussianExplicitSong(track))
-            assertNull(resolver(false).findUncensoredVersion(track))
-            assertFalse(resolver(false).isRussianExplicitSong(track))
+            assertEquals("library_video", resolver(true, includeUnbadged = false).findUncensoredVersion(track)?.id)
+            assertTrue(resolver(true, includeUnbadged = false).isRussianExplicitSong(track))
+            assertNull(resolver(false, includeUnbadged = false).findUncensoredVersion(track))
+            assertFalse(resolver(false, includeUnbadged = false).isRussianExplicitSong(track))
+
+            assertEquals("library_video", resolver(false, includeUnbadged = true).findUncensoredVersion(track)?.id)
+            assertTrue(resolver(false, includeUnbadged = true).isRussianExplicitSong(track))
+
+            val ukrainianUnbadged = track.copy(id = "ua_track", title = "Обійми", artists = listOf(ArtistTiny(null, "Океан Ельзи")))
+            assertFalse(resolver(false, includeUnbadged = true).isRussianExplicitSong(ukrainianUnbadged))
+
+            val explicitWithUkrainianFeature =
+                track.copy(
+                    id = "ru_ua_feat",
+                    title = "Смешанный трек",
+                    artists = listOf(ArtistTiny(null, "Скриптонит"), ArtistTiny(null, "Обійми")),
+                    isExplicit = true,
+                )
+            assertTrue(resolver(true, includeUnbadged = false).isRussianExplicitSong(explicitWithUkrainianFeature))
+            assertTrue(resolver(true, includeUnbadged = true).isRussianExplicitSong(explicitWithUkrainianFeature))
+
+            val latinUnbadged =
+                track.copy(
+                    id = "latin_ru",
+                    title = "Smells Like Refugee Spirit",
+                    artists = listOf(ArtistTiny(null, "Boulevard Depo")),
+                )
+            assertFalse(resolver(false, includeUnbadged = true).isRussianExplicitSong(latinUnbadged))
+            assertTrue(
+                resolver(
+                    false,
+                    includeUnbadged = true,
+                    cachedLyrics = mapOf("latin_ru" to "Привет мир"),
+                ).isRussianExplicitSong(latinUnbadged),
+            )
+            // Disabling includeUnbadged still classifies unbadged Russian tracks when refresh requests includeUnbadged = true.
+            val disabledUnbadgedResolver = resolver(false, includeUnbadged = false)
+            assertFalse(disabledUnbadgedResolver.isRussianExplicitSong(track))
+            assertTrue(disabledUnbadgedResolver.isRussianExplicitSong(track, includeUnbadged = true))
         }
 }

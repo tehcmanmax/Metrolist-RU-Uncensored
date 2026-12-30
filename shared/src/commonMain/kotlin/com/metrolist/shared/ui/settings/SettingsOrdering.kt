@@ -128,6 +128,7 @@ internal fun List<SettingsGroupRegistration>.prioritized(page: SettingsPageId): 
                         "minimumDuration",
                         "explicitOnly",
                         "uncensoredRussianSongs",
+                        "uncensoredRussianIncludeUnbadged",
                     )
                 }
 

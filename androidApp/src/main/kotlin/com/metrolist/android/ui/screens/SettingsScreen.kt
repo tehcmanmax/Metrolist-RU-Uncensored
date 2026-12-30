@@ -580,8 +580,34 @@ fun SettingsScreen(
 
                             SettingsChangeEffect.UNCENSORED_RUSSIAN_SONGS -> {
                                 val enabled = value ?: SharedPreferences.shared.uncensoredRussianSongs
-                                audioCacheManager.scheduleRussianExplicitCacheRefresh(enabled, musicVideoResolver)
-                                playerConnection?.onUncensoredRussianSongsChanged(enabled)
+                                val includeUnbadged = SharedPreferences.shared.uncensoredRussianIncludeUnbadged
+                                audioCacheManager.scheduleRussianExplicitCacheRefresh(
+                                    enabled = enabled,
+                                    musicVideoResolver = musicVideoResolver,
+                                    includeUnbadgedInRefresh = includeUnbadged,
+                                    includeUnbadgedSetting = includeUnbadged,
+                                )
+                                playerConnection?.onUncensoredRussianSongsChanged(
+                                    enabled = enabled,
+                                    includeUnbadgedInRefresh = includeUnbadged,
+                                    includeUnbadgedSetting = includeUnbadged,
+                                )
+                            }
+
+                            SettingsChangeEffect.UNCENSORED_RUSSIAN_INCLUDE_UNBADGED -> {
+                                val enabled = SharedPreferences.shared.uncensoredRussianSongs
+                                val includeUnbadged = value ?: SharedPreferences.shared.uncensoredRussianIncludeUnbadged
+                                audioCacheManager.scheduleRussianExplicitCacheRefresh(
+                                    enabled = enabled,
+                                    musicVideoResolver = musicVideoResolver,
+                                    includeUnbadgedInRefresh = true,
+                                    includeUnbadgedSetting = includeUnbadged,
+                                )
+                                playerConnection?.onUncensoredRussianSongsChanged(
+                                    enabled = enabled,
+                                    includeUnbadgedInRefresh = true,
+                                    includeUnbadgedSetting = includeUnbadged,
+                                )
                             }
 
                             SettingsChangeEffect.SENTRY -> {
